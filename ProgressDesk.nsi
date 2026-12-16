@@ -1,0 +1,177 @@
+﻿Unicode true
+Name "进度工作台"
+RequestExecutionLevel user
+SetCompressor /SOLID lzma
+BrandingText "进度工作台"
+VIProductVersion "1.0.0.0"
+
+!include "MUI2.nsh"
+!include "x64.nsh"
+!include "WinVer.nsh"
+
+!define APP_FILE "进度工作台.exe"
+!define UNINSTALL_KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\ProgressDesk"
+!define RUNTIME_KEY "Software\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}"
+
+!ifdef QA_BUILD
+  OutFile "bin\ProgressDesk-InstallerQA.exe"
+  !define DATA_PARENT "$INSTDIR"
+!else
+  OutFile "dist\进度工作台-安装包.exe"
+  !define DATA_PARENT "$LOCALAPPDATA\ProgressDesk"
+!endif
+!define DATA_DIR "${DATA_PARENT}\Data"
+
+InstallDir "$LOCALAPPDATA\Programs\ProgressDesk"
+!ifndef QA_BUILD
+  InstallDirRegKey HKCU "${UNINSTALL_KEY}" "InstallLocation"
+!endif
+!define MUI_ICON "App.ico"
+!define MUI_UNICON "App.ico"
+!define MUI_ABORTWARNING
+!define MUI_FINISHPAGE_RUN "$INSTDIR\${APP_FILE}"
+!define MUI_FINISHPAGE_RUN_TEXT "打开进度工作台"
+
+!insertmacro MUI_PAGE_WELCOME
+!define MUI_DIRECTORYPAGE_TEXT_TOP "点击「浏览」选择程序安装目录。项目数据保存在当前用户的应用数据目录。"
+!ifndef QA_BUILD
+  !define MUI_PAGE_CUSTOMFUNCTION_LEAVE CheckInstallDirectory
+!endif
+!insertmacro MUI_PAGE_DIRECTORY
+!insertmacro MUI_PAGE_INSTFILES
+!insertmacro MUI_PAGE_FINISH
+!insertmacro MUI_UNPAGE_CONFIRM
+!insertmacro MUI_UNPAGE_INSTFILES
+!insertmacro MUI_LANGUAGE "SimpChinese"
+
+VIAddVersionKey /LANG=${LANG_SIMPCHINESE} "ProductName" "进度工作台"
+VIAddVersionKey /LANG=${LANG_SIMPCHINESE} "FileDescription" "进度工作台安装程序"
+VIAddVersionKey /LANG=${LANG_SIMPCHINESE} "ProductVersion" "1.0.0"
+VIAddVersionKey /LANG=${LANG_SIMPCHINESE} "FileVersion" "1.0.0"
+VIAddVersionKey /LANG=${LANG_SIMPCHINESE} "LegalCopyright" " "
+
+Function .onInit
+  ${IfNot} ${AtLeastWin10}
+  ${OrIfNot} ${RunningX64}
+    MessageBox MB_ICONSTOP "需要 64 位 Windows 10 或 Windows 11。" /SD IDOK
+    SetErrorLevel 1
+    Abort
+  ${EndIf}
+FunctionEnd
+
+!ifndef QA_BUILD
+Function CheckInstallDirectory
+  ReadRegStr $0 HKCU "${UNINSTALL_KEY}" "InstallLocation"
+  StrCmp $0 "" done
+  IfFileExists "$0\${APP_FILE}" 0 done
+  GetFullPathName $0 "$0"
+  GetFullPathName $1 "$INSTDIR"
+  StrCmp $0 $1 done
+  MessageBox MB_ICONINFORMATION "现有安装位于：$\r$\n$0$\r$\n$\r$\n如需更换目录，请先从 Windows 的「已安装的应用」卸载。任务和设置会保留。" /SD IDOK
+  Abort
+done:
+FunctionEnd
+!endif
+
+Function FindWebViewRuntime
+  ReadRegStr $0 HKCU "${RUNTIME_KEY}" "pv"
+  ${If} $0 == ""
+  ${OrIf} $0 == "0.0.0.0"
+    ReadRegStr $0 HKLM "${RUNTIME_KEY}" "pv"
+  ${EndIf}
+FunctionEnd
+
+Function InstallWebViewRuntime
+  Call FindWebViewRuntime
+  ${If} $0 != ""
+  ${AndIf} $0 != "0.0.0.0"
+    Return
+  ${EndIf}
+  DetailPrint "正在安装 Microsoft Edge WebView2 Runtime…"
+  InitPluginsDir
+  SetOutPath "$PLUGINSDIR"
+  File "deps\MicrosoftEdgeWebview2Setup.exe"
+  ExecWait '"$PLUGINSDIR\MicrosoftEdgeWebview2Setup.exe" /silent /install'
+  Call FindWebViewRuntime
+  ${If} $0 == ""
+  ${OrIf} $0 == "0.0.0.0"
+    SetErrorLevel 1
+    MessageBox MB_ICONSTOP "WebView2 Runtime 安装失败，请确认网络连接后重试。" /SD IDOK
+    Abort
+  ${EndIf}
+FunctionEnd
+
+Function ImportPortableData
+  IfFileExists "${DATA_DIR}\." done
+  GetFullPathName $0 "$EXEDIR\..\data"
+  IfFileExists "$0\projects\default\project_tasks.json" found
+  GetFullPathName $0 "$EXEDIR\data"
+  IfFileExists "$0\projects\default\project_tasks.json" found done
+found:
+  CreateDirectory "${DATA_PARENT}"
+  ClearErrors
+  GetTempFileName $1 "${DATA_PARENT}"
+  IfErrors failed
+  Delete "$1"
+  ClearErrors
+  CreateDirectory "$1"
+  IfErrors failed
+  CopyFiles /SILENT "$0" "$1"
+  IfErrors failed
+  IfFileExists "$1\data\projects\default\project_tasks.json" 0 failed
+  ClearErrors
+  Rename "$1\data" "${DATA_DIR}"
+  IfErrors failed
+  RMDir "$1"
+  DetailPrint "已导入便携版项目数据。"
+  Goto done
+failed:
+  MessageBox MB_ICONEXCLAMATION "自动导入任务数据失败。原数据仍在 $0，可稍后从原数据目录复制。" /SD IDOK
+done:
+FunctionEnd
+
+Section "进度工作台"
+!ifndef QA_BUILD
+  IfSilent 0 +2
+    Call CheckInstallDirectory
+!endif
+  Call InstallWebViewRuntime
+  SetOutPath "$INSTDIR"
+  File "dist\${APP_FILE}"
+  File "dist\Microsoft.Web.WebView2.Core.dll"
+  File "dist\Microsoft.Web.WebView2.Wpf.dll"
+  File "dist\WebView2Loader.dll"
+  File "dist\WebView2-LICENSE.txt"
+  File "dist\WebView2-NOTICE.txt"
+  FileOpen $0 "$INSTDIR\ProgressDesk.installed" w
+  FileClose $0
+  WriteUninstaller "$INSTDIR\Uninstall.exe"
+  Call ImportPortableData
+!ifndef QA_BUILD
+  CreateShortcut "$SMPROGRAMS\进度工作台.lnk" "$INSTDIR\${APP_FILE}"
+  WriteRegStr HKCU "${UNINSTALL_KEY}" "DisplayName" "进度工作台"
+  WriteRegStr HKCU "${UNINSTALL_KEY}" "DisplayVersion" "1.0.0"
+  WriteRegStr HKCU "${UNINSTALL_KEY}" "DisplayIcon" "$INSTDIR\${APP_FILE}"
+  WriteRegStr HKCU "${UNINSTALL_KEY}" "InstallLocation" "$INSTDIR"
+  WriteRegStr HKCU "${UNINSTALL_KEY}" "UninstallString" '"$INSTDIR\Uninstall.exe"'
+  WriteRegStr HKCU "${UNINSTALL_KEY}" "QuietUninstallString" '"$INSTDIR\Uninstall.exe" /S'
+  WriteRegDWORD HKCU "${UNINSTALL_KEY}" "NoModify" 1
+  WriteRegDWORD HKCU "${UNINSTALL_KEY}" "NoRepair" 1
+!endif
+SectionEnd
+
+Section "Uninstall"
+!ifndef QA_BUILD
+  Delete "$SMPROGRAMS\进度工作台.lnk"
+  DeleteRegKey HKCU "${UNINSTALL_KEY}"
+!endif
+  Delete "$INSTDIR\${APP_FILE}"
+  Delete "$INSTDIR\Microsoft.Web.WebView2.Core.dll"
+  Delete "$INSTDIR\Microsoft.Web.WebView2.Wpf.dll"
+  Delete "$INSTDIR\WebView2Loader.dll"
+  Delete "$INSTDIR\WebView2-LICENSE.txt"
+  Delete "$INSTDIR\WebView2-NOTICE.txt"
+  Delete "$INSTDIR\ProgressDesk.installed"
+  Delete "$INSTDIR\Uninstall.exe"
+  RMDir "$INSTDIR"
+SectionEnd

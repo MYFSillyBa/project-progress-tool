@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="light">
+<head>
+<meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:;">
+<title>进度工作台</title>
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<section id="startup-splash" class="startup-splash" aria-label="进度工作台启动">
+ <div class="startup-grid" aria-hidden="true"></div>
+ <div class="startup-shell">
+  <div class="startup-topline"><span>PROGRESS DESK</span><span class="startup-edition">LOCAL WORKSPACE</span></div>
+  <div class="startup-stage" aria-hidden="true">
+   <div class="startup-orbit orbit-one"></div><div class="startup-orbit orbit-two"></div>
+   <svg class="startup-core" viewBox="0 0 360 270"><defs><linearGradient id="startup-light" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#bcefff"/><stop offset=".5" stop-color="#5ebdff"/><stop offset="1" stop-color="#2462e8"/></linearGradient></defs><circle class="startup-dial" cx="180" cy="132" r="100"/><circle class="startup-dashes" cx="180" cy="132" r="114"/><path class="startup-guides" d="M18 132h77M265 132h77M180 7v30M180 227v30M48 39h30V19M282 19v20h30M48 225h30v20M282 245v-20h30"/><path class="startup-core-lines" pathLength="1" d="M180 47l65 38v75l-65 38-65-38V85zM115 85l65 38 65-38M180 123v75M115 122l65 38 65-38M115 160l65-38 65 38"/><path class="startup-core-fill" d="M180 47l65 38-65 38-65-38z"/><path class="startup-traces" d="M70 96H47L32 81H10M290 96h23l15-15h22M70 173H47l-15 15H10M290 173h23l15 15h22"/><g class="startup-dots"><circle cx="70" cy="96" r="3"/><circle cx="290" cy="96" r="3"/><circle cx="70" cy="173" r="3"/><circle cx="290" cy="173" r="3"/></g><text x="180" y="230" text-anchor="middle" class="startup-core-id">PROJECT WORKSPACE</text></svg>
+   <div class="startup-scan"></div>
+  </div>
+  <div class="startup-copy"><span>PROJECT MANAGEMENT</span><h1>进度<span>工作台</span></h1><p id="startup-status" role="status">正在读取项目任务…</p></div>
+  <div class="startup-bottomline"><span>LOCAL WORKSPACE</span><i aria-hidden="true"><b></b></i><span>OPENING SEQUENCE</span></div>
+ </div>
+</section>
+<div id="app" aria-busy="true">
+ <aside class="sidebar" aria-label="工作区侧栏">
+  <a class="brand" href="#" data-action="overview" aria-label="进度工作台总览"><span class="brand-mark"><i></i><i></i><i></i></span><span class="brand-name">进度工作台<span class="brand-caption">项目管理</span></span></a>
+  <div class="sidebar-section">WORKSPACE / 工作区</div>
+  <nav class="main-nav" aria-label="主要导航"><button class="active" data-page="overview" aria-label="数据总览"><span class="nav-glyph" data-icon="spark"></span><span class="nav-label">数据总览</span><span class="nav-dot"></span></button><button data-page="board" aria-label="任务看板"><span class="nav-glyph" data-icon="board"></span><span class="nav-label">任务看板</span></button></nav>
+  <div class="sidebar-bottom"><button id="settings-button" aria-label="工作区设置"></button><span class="sidebar-caption">本地工作区</span></div>
+ </aside>
+ <header class="topbar">
+  <div class="workspace-path"><div class="project-choice"><select id="project-select" aria-label="切换项目"></select><button id="new-project" type="button" aria-label="新建项目" title="新建项目">＋</button></div><span class="workspace-slash">/</span><b id="workspace-location">数据总览</b></div>
+  <div class="top-actions"><span class="local-indicator"><i></i> 本地工作区</span><button class="icon-button" id="theme-toggle" aria-label="切换主题" title="切换亮暗主题"></button><button class="primary" id="new-task">新建任务 <span>＋</span></button></div>
+ </header>
+ <main>
+  <section id="board-page" class="page" hidden>
+   <div class="page-heading"><div><span class="eyebrow">PROJECT TASKS</span><h1>任务看板</h1><p id="heading-copy">正在读取项目任务…</p></div><div class="progress-capsule"><div><span class="eyebrow">验收完成度</span><strong id="main-percent">—</strong></div><svg id="progress-wheel" viewBox="0 0 72 72" role="img" aria-label="任务完成度"><circle class="wheel-track" cx="36" cy="36" r="28"/><circle id="wheel-value" cx="36" cy="36" r="28"/><path d="M28 36l6 6 11-13"/></svg></div></div>
+   <div id="board-insights" class="board-insights" aria-label="项目关键指标"></div>
+   <div class="toolbar"><label class="search-field"><span id="search-icon"></span><input id="search" type="search" placeholder="搜索任务、检查项或备注" aria-label="搜索任务"><kbd>Ctrl F</kbd></label><div class="filters"><select id="module-filter" aria-label="模块筛选"><option>全部模块</option></select><select id="priority-filter" aria-label="优先级筛选"><option value="">全部优先级</option><option>P0</option><option>P1</option><option>P2</option></select></div><div class="view-switch" aria-label="任务显示方式"><button data-view="board" aria-label="看板视图" title="看板视图"></button><button data-view="list" aria-label="列表视图" title="列表视图"></button></div><button class="icon-button" id="refresh" aria-label="刷新" title="刷新任务文件"></button></div>
+   <div class="scope-line"><div id="state-tabs" class="state-tabs" aria-label="任务状态筛选"></div><button id="clear-focus" class="focus-filter" hidden aria-label="关闭P0未完成筛选">仅 P0 未完成 <span>×</span></button><span class="scope-note">仅人工验收计入完成度</span></div>
+   <div id="external-banner" class="external-banner" hidden><span>文件有外部更新，当前输入已保留。</span><button id="merge-external">载入并合并备注</button></div>
+   <div id="task-board" class="kanban" aria-label="任务看板"></div>
+   <div id="task-list" class="task-list" hidden aria-label="任务列表"></div>
+  </section>
+  <section id="overview-page" class="page overview-page"><p class="overview-footnote">正在读取项目数据…</p></section>
+ </main>
+ <footer><div><button id="open-file">任务文件 <span>↗</span></button><span class="footer-divider"></span><span id="save-indicator"><i></i> 自动记录已就绪</span></div><span id="footer-info">仅本地保存</span></footer>
+</div>
+<dialog id="task-drawer" class="task-drawer" aria-labelledby="detail-title"><div id="drawer-content"></div></dialog>
+<dialog id="new-dialog" class="center-dialog" aria-labelledby="new-title">
+ <div class="dialog-heading"><div><span class="eyebrow">NEW TASK</span><h2 id="new-title">把下一步，记下来。</h2><p>明确目标与验收条件，剩下的逐项推进。</p></div><button class="close-button" data-close="new-dialog" aria-label="关闭新建任务">×</button></div>
+ <form id="new-form" novalidate><label>任务标题<input name="title" id="new-title-input" placeholder="例如：完成客户需求确认" required autocomplete="off"></label><div class="form-grid"><label>所属模块<input name="module" list="module-options" value="通用" required autocomplete="off"><datalist id="module-options"></datalist></label><label>优先级<select name="priority"><option>P0</option><option selected>P1</option><option>P2</option></select></label></div><label>任务说明<textarea name="description" rows="3" placeholder="需要做什么，解决什么问题？"></textarea></label><label>验收标准<textarea name="acceptance" rows="3" placeholder="满足哪些可检查的条件，才算完成？" required></textarea></label><label>检查项（可选）<textarea name="checklist" rows="2" placeholder="每行一项，例如：评审文档"></textarea></label><div id="form-error" class="form-error" role="alert"></div><div class="dialog-actions"><span>新任务从「待做」开始</span><button class="primary" type="submit">创建任务 <span>↗</span></button></div></form>
+</dialog>
+<dialog id="project-dialog" class="center-dialog" aria-labelledby="project-dialog-title">
+ <div class="dialog-heading"><h2 id="project-dialog-title">新建项目</h2><button class="close-button" data-close="project-dialog" aria-label="关闭项目对话框">×</button></div>
+ <form id="project-form"><label>项目名称<input id="project-name" name="name" maxlength="80" required autocomplete="off"></label><div id="project-error" class="form-error" role="alert"></div><div class="dialog-actions"><button class="primary" type="submit">新建项目</button></div></form>
+</dialog>
+<dialog id="settings-dialog" class="center-dialog settings-dialog" aria-labelledby="settings-title"><div class="dialog-heading"><div><span class="eyebrow">YOUR WORKSPACE</span><h2 id="settings-title">工作区设置</h2><p>选择适合你的阅读与工作方式。</p></div><button class="close-button" data-close="settings-dialog" aria-label="关闭设置">×</button></div><div id="settings-content"></div></dialog>
+<div id="toast" role="status" class="toast" hidden></div>
+<script src="app.js"></script>
+</body>
+</html>

@@ -1,0 +1,5 @@
+bin/
+dist/
+deps/
+data/
+__pycache__/
