@@ -16,6 +16,12 @@ namespace ProgressDesk
         public string scope_note = "完成度按主任务统计。已取消任务保留记录，子项单独显示进度。";
         public string updated_at = "";
         public List<TaskItem> tasks = new List<TaskItem>();
+        public List<string> modules = new List<string>();
+
+        public IEnumerable<TaskItem> TasksAndChecks()
+        {
+            return tasks.SelectMany(task => new[] { task }.Concat(task.subtasks));
+        }
         [ScriptIgnore] public int ActiveCount { get { return tasks.Count(t => t.status != "已取消"); } }
         [ScriptIgnore] public int DoneCount { get { return tasks.Count(t => t.status == "已完成"); } }
         [ScriptIgnore] public double Progress { get { return ActiveCount == 0 ? 0 : 100.0 * DoneCount / ActiveCount; } }
@@ -43,6 +49,7 @@ namespace ProgressDesk
     }
     public class TaskStore
     {
+        public const string Unclassified = "未分类";
         public static readonly string[] States = { "待做", "进行中", "待验收", "已完成", "已取消" };
         public static readonly string[] Priorities = { "P0", "P1", "P2" };
         public string PathName { get; private set; }
@@ -86,6 +93,10 @@ namespace ProgressDesk
             catch(ArgumentException ex) { throw new InvalidDataException("JSON读取失败：" + ex.Message, ex); }
             catch(InvalidOperationException ex) { throw new InvalidDataException("JSON读取失败：" + ex.Message, ex); }
             Validate(data);
+            data.modules = (data.modules ?? new List<string>())
+                .Concat(data.TasksAndChecks().Select(task => task.module))
+                .Where(name => name != Unclassified && !String.IsNullOrWhiteSpace(name))
+                .Distinct(StringComparer.Ordinal).ToList();
             return new Snapshot { Data = data, Hash = Hash(bytes) };
         }
         // 先保存临时文件，再原子替换，同时保留上一份有效备份。
@@ -136,13 +147,85 @@ namespace ProgressDesk
             return Change(hash, data => data.project_name = validated);
         }
 
+        static string ValidateModuleName(string name)
+        {
+            name = (name ?? "").Trim();
+            if(name.Length == 0 || name.Length > 80 || name.Any(Char.IsControl))
+                throw new ArgumentException("模块名称须为 1 至 80 个字符，且不能包含控制字符。");
+            if(name == Unclassified) throw new ArgumentException("「未分类」由系统保留。");
+            return name;
+        }
+
+        static void EnsureUniqueModule(TaskDocument data, string name, string previous)
+        {
+            if(data.modules.Any(module => module != previous && String.Equals(module, name, StringComparison.OrdinalIgnoreCase)))
+                throw new ArgumentException("已存在同名模块。");
+        }
+
+        public Snapshot CreateModule(string hash, string name)
+        {
+            name = ValidateModuleName(name);
+            return Change(hash, data => {
+                EnsureUniqueModule(data, name, null);
+                data.modules.Add(name);
+            });
+        }
+
+        public Snapshot RenameModule(string hash, string previous, string name)
+        {
+            return ChangeModule(hash, previous, ValidateModuleName(name));
+        }
+
+        public Snapshot DeleteModule(string hash, string name)
+        {
+            return ChangeModule(hash, name, Unclassified);
+        }
+
+        Snapshot ChangeModule(string hash, string previous, string name)
+        {
+            return Change(hash, data => {
+                int index = data.modules.IndexOf(previous);
+                if(index < 0) throw new ArgumentException("该模块已不存在，请刷新后重试。");
+                EnsureUniqueModule(data, name, previous);
+                if(name == Unclassified) data.modules.RemoveAt(index);
+                else data.modules[index] = name;
+                foreach(var task in data.TasksAndChecks().Where(item => item.module == previous))
+                    RecordModuleChange(task, name);
+            });
+        }
+
+        public Snapshot MoveTask(string hash, string id, string module)
+        {
+            return Change(hash, data => {
+                if(module != Unclassified && !data.modules.Contains(module))
+                    throw new ArgumentException("目标模块不存在，请刷新后重试。");
+                var task = data.tasks.Single(item => item.id == id);
+                foreach(var child in task.subtasks.Where(item => item.module == task.module))
+                    RecordModuleChange(child, module);
+                RecordModuleChange(task, module);
+            });
+        }
+
+        static void RecordModuleChange(TaskItem task, string module)
+        {
+            if(task.module == module) return;
+            string at = Now();
+            task.history.Add(new TaskChange { at = at, actor = "用户", action = "模块变更", from = task.module, to = module });
+            task.module = module;
+            task.updated_at = at;
+        }
+
         public Snapshot Add(string hash, string title, string module, string priority, string description, string acceptance, string actor, string[] checklist = null)
         {
             if(String.IsNullOrWhiteSpace(title) || String.IsNullOrWhiteSpace(module) || String.IsNullOrWhiteSpace(acceptance))
                 throw new ArgumentException("请填写标题、模块和验收标准。");
             return Change(hash, data => {
+                string requestedModule = module.Trim();
+                string existingModule = data.modules.FirstOrDefault(name => name == requestedModule)
+                    ?? data.modules.FirstOrDefault(name => String.Equals(name, requestedModule, StringComparison.OrdinalIgnoreCase));
+                string assignedModule = requestedModule == Unclassified ? Unclassified : existingModule ?? ValidateModuleName(requestedModule);
                 var task = new TaskItem { id = "TASK-" + Guid.NewGuid().ToString("N").Substring(0, 10).ToUpperInvariant(),
-                    title = title.Trim(), module = module.Trim(), priority = priority, description = description,
+                    title = title.Trim(), module = assignedModule, priority = priority, description = description,
                     acceptance = acceptance, created_at = Now(), updated_at = Now() };
                 task.history.Add(new TaskChange { at = Now(), actor = actor, action = "创建", to = "待做", note = description });
                 foreach(string line in checklist ?? new string[0])
@@ -154,6 +237,7 @@ namespace ProgressDesk
                         created_at = task.created_at, updated_at = task.updated_at
                     });
                 }
+                if(task.module != Unclassified && !data.modules.Contains(task.module)) data.modules.Add(task.module);
                 data.tasks.Add(task);
             });
         }

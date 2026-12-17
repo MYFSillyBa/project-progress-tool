@@ -6,8 +6,6 @@ using System.Reflection;
 using System.Threading.Tasks;
 using System.Web.Script.Serialization;
 using System.Windows;
-using System.Windows.Controls;
-using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Threading;
 using Microsoft.Web.WebView2.Core;
@@ -17,7 +15,7 @@ namespace ProgressDesk
 {
     class DesktopSettings
     {
-        public bool light = false;
+        public bool light = true;
         public bool auto_refresh = true;
         public double refresh_seconds = 1.5;
         public string layout = "board";
@@ -35,7 +33,6 @@ namespace ProgressDesk
         readonly string output;
         readonly JavaScriptSerializer json = new JavaScriptSerializer { MaxJsonLength = 16000000 };
         readonly DispatcherTimer timer = new DispatcherTimer();
-        readonly Grid caption = new Grid();
         DesktopSettings settings = new DesktopSettings();
         string lastHash;
         bool ready, closing;
@@ -43,26 +40,9 @@ namespace ProgressDesk
         public DesktopHost(string workspace,bool test,bool uiTest)
         {
             home = workspace; catalog = new ProjectCatalog(home); smoke = test; output = home; inspect = uiTest;
-            Title = "进度工作台"; Width = 1480; Height = 940; MinWidth = 1060; MinHeight = 740;
-            WindowStartupLocation = WindowStartupLocation.CenterScreen; WindowStyle = WindowStyle.None;
-            System.Windows.Shell.WindowChrome.SetWindowChrome(this,new System.Windows.Shell.WindowChrome {
-                CaptionHeight = 0, ResizeBorderThickness = new Thickness(6), GlassFrameThickness = new Thickness(0) });
-            var root = new Grid(); root.RowDefinitions.Add(new RowDefinition { Height = new GridLength(28) }); root.RowDefinitions.Add(new RowDefinition());
-            Content = root; root.Children.Add(caption); caption.Height = 28;
-            var label = new TextBlock { Text = "进度工作台", FontSize = 10, Margin = new Thickness(20,0,0,0), VerticalAlignment = VerticalAlignment.Center };
-            caption.Children.Add(label);
-            caption.MouseLeftButtonDown += (sender,args) => { if(args.ClickCount == 2) WindowState = WindowState == WindowState.Maximized ? WindowState.Normal : WindowState.Maximized; else DragMove(); };
-            var controls = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right };
-            caption.Children.Add(controls);
-            string[] marks = { "—", "□", "×" };
-            for(int i = 0; i < 3; i++)
-            {
-                int action = i;
-                var button = new Button { Content = marks[i], Width = 43, Height = 28, BorderThickness = new Thickness(0), Background = Brushes.Transparent, FontSize = 13 };
-                button.Click += (sender,args) => { if(action == 0) WindowState = WindowState.Minimized; else if(action == 1) WindowState = WindowState == WindowState.Maximized ? WindowState.Normal : WindowState.Maximized; else Close(); };
-                controls.Children.Add(button);
-            }
-            Grid.SetRow(browser,1); root.Children.Add(browser);
+            Title = "进度工作台"; Width = 1200; Height = 820; MinWidth = 820; MinHeight = 600;
+            WindowStartupLocation = WindowStartupLocation.CenterScreen;
+            Content = browser;
             Loaded += async (sender,args) => { try { await Start(); } catch(Exception error) { Fail(error); } };
             Closing += (sender,args) => { if(!closing && ready) { args.Cancel = true; Send(new { type = "close-request" }); } };
             Closed += (sender,args) => { timer.Stop(); browser.Dispose(); };
@@ -79,13 +59,12 @@ namespace ProgressDesk
             if(File.Exists(preferences)) settings = json.Deserialize<DesktopSettings>(File.ReadAllText(preferences)) ?? new DesktopSettings();
             activeProject = catalog.OpenInitial(settings.active_project_id);
             store = catalog.Store(activeProject);
-            Theme();
             string cache = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"ProgressDesk","WebView2");
             var options = new CoreWebView2EnvironmentOptions();
             if(inspect) { options.AdditionalBrowserArguments = "--remote-debugging-port=9237"; cache = Path.Combine(home,"webview-cache"); }
             var environment = await CoreWebView2Environment.CreateAsync(null,cache,options);
             await browser.EnsureCoreWebView2Async(environment);
-            browser.DefaultBackgroundColor = settings.light ? System.Drawing.Color.FromArgb(242,246,253) : System.Drawing.Color.FromArgb(7,19,33);
+            Theme();
             browser.CoreWebView2.Settings.AreDefaultContextMenusEnabled = false;
             browser.CoreWebView2.Settings.AreDevToolsEnabled = inspect;
             browser.CoreWebView2.Settings.IsStatusBarEnabled = false;
@@ -99,21 +78,16 @@ namespace ProgressDesk
         }
         void Theme()
         {
-            var background = (Brush)new BrushConverter().ConvertFromString(settings.light ? "#F2F6FD" : "#071321");
-            var foreground = (Brush)new BrushConverter().ConvertFromString(settings.light ? "#526B88" : "#A3BAD5");
-            Background = caption.Background = background;
-            foreach(var element in caption.Children)
-            {
-                var text = element as TextBlock; if(text != null) text.Foreground = foreground;
-                var buttons = element as StackPanel; if(buttons != null) foreach(Button button in buttons.Children) button.Foreground = foreground;
-            }
+            var color = settings.light ? Colors.White : Color.FromRgb(32, 33, 36);
+            Background = new SolidColorBrush(color);
+            browser.DefaultBackgroundColor = System.Drawing.Color.FromArgb(color.R, color.G, color.B);
         }
         void Send(object data) { browser.CoreWebView2.PostWebMessageAsJson(json.Serialize(data)); }
         object State()
         {
             var snapshot = store.Load(); lastHash = snapshot.Hash;
             return new { doc = snapshot.Data, hash = snapshot.Hash, settings = settings, file = store.PathName,
-                project_id = activeProject, projects = catalog.List() };
+                project_id = activeProject, projects = catalog.List(), unclassified = TaskStore.Unclassified };
         }
         string Value(Dictionary<string,object> data,string key,string fallback = "")
         {
@@ -189,6 +163,20 @@ namespace ProgressDesk
                     RequireActiveProject(message);
                     store.Rename(Value(message,"hash"),Value(message,"name"));
                 }
+                else if(op == "createModule" || op == "renameModule" || op == "deleteModule" || op == "moveTask")
+                {
+                    RequireActiveProject(message);
+                    string hash = Value(message,"hash");
+                    string name = Value(message,"name");
+                    switch(op)
+                    {
+                        case "createModule": store.CreateModule(hash,name); break;
+                        case "renameModule": store.RenameModule(hash,Value(message,"previous"),name); break;
+                        case "deleteModule": store.DeleteModule(hash,name); break;
+                        case "moveTask": store.MoveTask(hash,Value(message,"id"),name); break;
+                    }
+                    Send(new { type = "reply", request = request, state = State() }); return;
+                }
                 else if(op == "settings")
                 {
                     settings = json.Deserialize<DesktopSettings>(json.Serialize(message["settings"]));
@@ -223,10 +211,10 @@ namespace ProgressDesk
         }
         async Task Smoke()
         {
-            await Task.Delay(600); Directory.CreateDirectory(output);
-            await Shot("preview-startup.png");
-            for(int i = 0; i < 50; i++) {
-                if(await browser.CoreWebView2.ExecuteScriptAsync("document.getElementById('startup-splash').hidden") == "true") break;
+            Directory.CreateDirectory(output);
+            for(int i = 0; i < 50; i++)
+            {
+                if(await browser.CoreWebView2.ExecuteScriptAsync("Boolean(window.taskApp && window.taskApp.getSnapshot())") == "true") break;
                 await Task.Delay(100);
             }
             await browser.CoreWebView2.ExecuteScriptAsync("document.documentElement.dataset.theme='light'");
