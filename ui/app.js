@@ -188,6 +188,12 @@ function allModules() {
 function moduleOptions() {
  return allModules().map(name => `<option value="${escapeHtml(name)}">${escapeHtml(name)}</option>`).join('');
 }
+function renderNewTaskModules(selection = $('#new-task-module').value) {
+ const select = $('#new-task-module');
+ select.innerHTML = moduleOptions() + '<option value="">新建模块…</option>';
+ select.value = selection === '' || allModules().includes(selection) ? selection : state.unclassified;
+ $('#new-task-module-field').hidden = select.value !== '';
+}
 function editModule(name = null) {
  editingModule = name;
  removingModule = null;
@@ -267,7 +273,7 @@ function render() {
  $('#module-filter').innerHTML = '<option value="">全部模块</option>'+moduleOptions();
  $('#module-filter').value = moduleFilter;
  $('#priority-filter').value = priorityFilter;
- $('#module-options').innerHTML = moduleOptions();
+ if($('#new-dialog').open) renderNewTaskModules();
  $('#state-tabs').innerHTML = ['',...states].map(status => `<button data-status="${status}" class="${status === statusFilter ? 'active' : ''}">${status || '有效任务'}<b>${status ? counts[status] : summary.active}</b></button>`).join('');
  $$('[data-view]').forEach(button => button.classList.toggle('active',button.dataset.view === layout));
  $('#board-insights').innerHTML = `<button data-focus="p0">${icon('spark')}<span>P0 未完成 <b>${metrics.p0Open}</b></span></button><button ${metrics.checklistTask ? `data-task="${escapeHtml(metrics.checklistTask)}"` : 'disabled'}>${icon('check')}<span>检查项完成 <b>${metrics.checkedSubtasks} / ${metrics.subtaskCount}</b></span></button><button data-page="overview">${icon('clock')}<span>近 ${activityDays} 天 <b>${metrics.changes}</b> 条变更</span>${icon('arrow')}</button>`;
@@ -515,7 +521,14 @@ document.addEventListener('click', async event => {
   }
   if(button.id === 'settings-button') {await flush();renderSettings();$('#settings-dialog').showModal();}
   if(button.id === 'new-project' || button.id === 'rename-project') {await flush();openProjectDialog(button.id === 'rename-project');}
-  if(button.id === 'new-task') {await flush();$('#new-form').reset();$('#form-error').textContent='';$('#new-dialog').showModal();$('#new-title-input').focus();}
+  if(button.id === 'new-task') {
+   await flush();
+   $('#new-form').reset();
+   renderNewTaskModules(state.unclassified);
+   $('#form-error').textContent = '';
+   $('#new-dialog').showModal();
+   $('#new-title-input').focus();
+  }
   if(button.id === 'open-file') await request('open',{target:'tasks'});
   if(button.id === 'refresh') {await flush();applyState(await request('load'));toast('已读取最新任务文件');}
   if(button.id === 'merge-external' || button.hasAttribute('data-merge-external')) {
@@ -537,6 +550,11 @@ document.addEventListener('change', async event => {
   if(input.id === 'project-select') {
    try {await changeProject('switchProject',{project_id:input.value});}
    finally {renderProjectSelect();}
+  }
+  if(input.id === 'new-task-module') {
+   const creatingModule = input.value === '';
+   $('#new-task-module-field').hidden = !creatingModule;
+   if(creatingModule) $('#new-task-module-name').focus();
   }
   if(input.id === 'module-filter') {p0OpenOnly=false;moduleFilter=input.value;renderBoard();}
   if(input.id === 'priority-filter') {p0OpenOnly=false;priorityFilter=input.value;renderBoard();}
@@ -581,8 +599,10 @@ $('#project-form').addEventListener('submit', async event => {
  finally {submit.disabled = false;}
 });
 $('#new-form').addEventListener('submit', async event => {
- event.preventDefault();const fields=Object.fromEntries(new FormData(event.target));
- if(!fields.title.trim()||!fields.module.trim()||!fields.acceptance.trim()) {$('#form-error').textContent='请填写任务标题、所属模块与验收标准。';return;}
+ event.preventDefault();
+ const {new_module,...fields} = Object.fromEntries(new FormData(event.target));
+ fields.module = fields.module || new_module.trim();
+ if(!fields.title.trim()||!fields.module||!fields.acceptance.trim()) {$('#form-error').textContent='请填写任务标题、所属模块与验收标准。';return;}
  const submit=$('button[type=submit]',event.target);submit.disabled=true;
  try {const next=await request('add',{project_id:state.project_id,hash:state.hash,...fields});applyState(next);$('#new-dialog').close();await selectPage('board');await openTask(state.doc.tasks.at(-1).id);toast('任务已创建，历史已记录');}
  catch(error) {$('#form-error').textContent=error.message;}
