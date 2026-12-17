@@ -1,10 +1,10 @@
 <Project ToolsVersion="4.0" DefaultTargets="Build" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
  <PropertyGroup><OutputType>WinExe</OutputType><ApplicationIcon>App.ico</ApplicationIcon><TargetFrameworkVersion>v4.8</TargetFrameworkVersion><PlatformTarget>x64</PlatformTarget><AssemblyName>ProgressDesk</AssemblyName><RootNamespace>ProgressDesk</RootNamespace><OutputPath>bin\</OutputPath><StartupObject>ProgressDesk.DesktopProgram</StartupObject></PropertyGroup>
  <ItemGroup>
-  <Reference Include="System"/><Reference Include="System.Core"/><Reference Include="System.Web.Extensions"/><Reference Include="System.Drawing"/><Reference Include="System.Xaml"/><Reference Include="WindowsBase"/><Reference Include="PresentationCore"/><Reference Include="PresentationFramework"/>
+  <Reference Include="System"/><Reference Include="System.Core"/><Reference Include="System.Net.Http"/><Reference Include="System.Web.Extensions"/><Reference Include="System.Drawing"/><Reference Include="System.Xaml"/><Reference Include="WindowsBase"/><Reference Include="PresentationCore"/><Reference Include="PresentationFramework"/>
   <Reference Include="Microsoft.Web.WebView2.Core"><HintPath>deps\webview2\lib\net462\Microsoft.Web.WebView2.Core.dll</HintPath></Reference>
   <Reference Include="Microsoft.Web.WebView2.Wpf"><HintPath>deps\webview2\lib\net462\Microsoft.Web.WebView2.Wpf.dll</HintPath></Reference>
-  <Compile Include="TaskStore.cs"/><Compile Include="ProjectCatalog.cs"/><Compile Include="DesktopHost.cs"/><Compile Include="AssemblyInfo.cs"/>
+  <Compile Include="TaskStore.cs"/><Compile Include="ProjectCatalog.cs"/><Compile Include="DesktopHost.cs"/><Compile Include="UpdateChecker.cs"/><Compile Include="AssemblyInfo.cs"/>
   <EmbeddedResource Include="ui\index.html"><LogicalName>ProgressDesk.Web.index.html</LogicalName></EmbeddedResource>
   <EmbeddedResource Include="ui\app.css"><LogicalName>ProgressDesk.Web.app.css</LogicalName></EmbeddedResource>
   <EmbeddedResource Include="ui\app.js"><LogicalName>ProgressDesk.Web.app.js</LogicalName></EmbeddedResource>

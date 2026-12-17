@@ -33,6 +33,12 @@ namespace ProgressDesk
         readonly string output;
         readonly JavaScriptSerializer json = new JavaScriptSerializer { MaxJsonLength = 16000000 };
         readonly DispatcherTimer timer = new DispatcherTimer();
+        readonly DispatcherTimer updateTimer = new DispatcherTimer { Interval = TimeSpan.FromHours(1) };
+        static readonly Version AppVersion = Assembly.GetExecutingAssembly().GetName().Version;
+        readonly UpdateChecker updateChecker = new UpdateChecker(AppVersion);
+        Task<ReleaseUpdate> updateCheck;
+        ReleaseUpdate availableRelease;
+        string downloadedInstaller, downloadedTag;
         DesktopSettings settings = new DesktopSettings();
         string lastHash;
         bool ready, closing;
@@ -45,8 +51,9 @@ namespace ProgressDesk
             Content = browser;
             Loaded += async (sender,args) => { try { await Start(); } catch(Exception error) { Fail(error); } };
             Closing += (sender,args) => { if(!closing && ready) { args.Cancel = true; Send(new { type = "close-request" }); } };
-            Closed += (sender,args) => { timer.Stop(); browser.Dispose(); };
+            Closed += (sender,args) => { timer.Stop(); updateTimer.Stop(); browser.Dispose(); };
             timer.Tick += (sender,args) => Poll();
+            updateTimer.Tick += async (sender,args) => await CheckAutomatically();
         }
         static string Resource(string name)
         {
@@ -87,7 +94,7 @@ namespace ProgressDesk
         {
             var snapshot = store.Load(); lastHash = snapshot.Hash;
             return new { doc = snapshot.Data, hash = snapshot.Hash, settings = settings, file = store.PathName,
-                project_id = activeProject, projects = catalog.List(), unclassified = TaskStore.Unclassified };
+                project_id = activeProject, projects = catalog.List(), unclassified = TaskStore.Unclassified, app_version = AppVersion.ToString(3) };
         }
         string Value(Dictionary<string,object> data,string key,string fallback = "")
         {
@@ -126,6 +133,21 @@ namespace ProgressDesk
                 throw new InvalidOperationException("当前项目已切换，请重新打开任务。");
         }
 
+        async Task<ReleaseUpdate> CheckUpdates()
+        {
+            if(updateCheck == null || updateCheck.IsCompleted) updateCheck = updateChecker.CheckAsync();
+            availableRelease = await updateCheck;
+            return availableRelease;
+        }
+
+        async Task CheckAutomatically()
+        {
+            ReleaseUpdate release;
+            try { release = await CheckUpdates(); }
+            catch (Exception) { return; }
+            if(!closing && release != null) Send(new { type = "update-available", release = release });
+        }
+
         async void Message(object sender,CoreWebView2WebMessageReceivedEventArgs args)
         {
             string request = "";
@@ -136,10 +158,62 @@ namespace ProgressDesk
                 if(op == "ready")
                 {
                     ready = true; ConfigureTimer(); Send(new { type = "state", state = State() });
-                    if(smoke) await Smoke(); return;
+                    if(smoke) await Smoke();
+                    else if(!inspect)
+                    {
+                        updateTimer.Start();
+                        await CheckAutomatically();
+                    }
+                    return;
                 }
                 if(op == "closeReady") { closing = true; Close(); return; }
                 if(op == "closeTest" && inspect) { Close(); return; }
+                if(op == "checkUpdates")
+                {
+                    ReleaseUpdate release;
+                    try { release = await CheckUpdates(); }
+                    catch (Exception ex)
+                    {
+                        throw new InvalidOperationException("暂时无法检查更新，请检查网络后重试。",ex);
+                    }
+                    if(!closing) Send(new { type = "reply", request = request, state = release });
+                    return;
+                }
+                if(op == "downloadUpdate")
+                {
+                    var release = availableRelease;
+                    if(release == null || release.tag != Value(message,"tag") || !release.has_installer)
+                        throw new InvalidOperationException("当前版本没有可下载的安装包，请重新检查更新。");
+                    try
+                    {
+                        if(downloadedTag != release.tag || !File.Exists(downloadedInstaller))
+                        {
+                            string directory = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"ProgressDesk","Updates");
+                            var progress = new Progress<int>(percent => {
+                                if(!closing) Send(new { type = "update-progress", tag = release.tag, percent = percent });
+                            });
+                            downloadedInstaller = await updateChecker.DownloadAsync(release,directory,progress);
+                            downloadedTag = release.tag;
+                        }
+                    }
+                    catch(Exception ex)
+                    {
+                        throw new InvalidOperationException("安装包下载或校验失败，请重试。",ex);
+                    }
+                    if(!closing) Send(new { type = "reply", request = request });
+                    return;
+                }
+                if(op == "openInstaller")
+                {
+                    if(downloadedTag != Value(message,"tag") || !File.Exists(downloadedInstaller))
+                        throw new InvalidOperationException("请先下载安装包。");
+                    System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(downloadedInstaller) {
+                        UseShellExecute = true,
+                        Arguments = "/IMPORTDATA=\"" + home.TrimEnd(Path.DirectorySeparatorChar) + "\""
+                    });
+                    Send(new { type = "reply", request = request });
+                    return;
+                }
                 if(op == "load") { Send(new { type = "reply", request = request, state = State() }); return; }
                 if(op == "update")
                 {
@@ -242,6 +316,10 @@ namespace ProgressDesk
             int at = Array.IndexOf(args,"--workspace");
             if(at == args.Length - 1 && at >= 0) return 2;
             string workspace = Path.GetFullPath(at >= 0 ? args[at+1] : ProjectCatalog.DefaultWorkspace());
+            // 直接使用 csc 构建时仍交由 Windows 选择 TLS 版本。
+            AppContext.SetSwitch("Switch.System.Net.DontEnableSchUseStrongCrypto", false);
+            AppContext.SetSwitch("Switch.System.Net.DontEnableSystemDefaultTlsVersions", false);
+            System.Net.ServicePointManager.SecurityProtocol = System.Net.SecurityProtocolType.SystemDefault;
             var app = new Application(); bool inspect = args.Contains("--ui-test");
             string tempRoot = Path.GetFullPath(Path.GetTempPath()).TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar;
             if(inspect && !workspace.StartsWith(tempRoot,StringComparison.OrdinalIgnoreCase)) return 2;

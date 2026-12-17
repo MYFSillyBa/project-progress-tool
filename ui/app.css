@@ -305,3 +305,9 @@ form input, form select, form textarea { font-weight: 400; }
 #module-error:not(:empty) { margin-top: 6px; }
 .task-module-label { display: flex; align-items: center; gap: 5px; min-width: 0; color: var(--muted); }
 .task-module-label select { max-width: min(45vw,200px); text-overflow: ellipsis; }
+
+.update-versions { display: grid; grid-template-columns: max-content 1fr; align-items: baseline; gap: 6px 16px; margin: 4px 0 14px; }
+.update-versions dt { color: var(--muted); }
+.update-versions dd { margin: 0; }
+#update-latest { font-weight: 650; }
+.update-download { display: grid; gap: 6px; margin: 0 0 14px; }

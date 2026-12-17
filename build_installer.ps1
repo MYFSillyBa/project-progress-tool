@@ -36,7 +36,9 @@ if ($signature.Status -ne 'Valid' -or $signature.SignerCertificate.Subject -notm
 }
 
 & (Join-Path $PSScriptRoot 'build_web.ps1') -OutputFolder dist -ExeName '进度工作台.exe'
-$compilerArgs = @('/V2', '/WX')
+$appBinary = Join-Path $PSScriptRoot 'dist/进度工作台.exe'
+$appVersion = [version]([Diagnostics.FileVersionInfo]::GetVersionInfo($appBinary).FileVersion)
+$compilerArgs = @('/V2', '/WX', "/DPRODUCT_VERSION=$($appVersion.ToString(3))", "/DPRODUCT_VERSION_FULL=$appVersion")
 if ($QaBuild) {
     New-Item -ItemType Directory -Path (Join-Path $PSScriptRoot 'bin') -Force | Out-Null
     $compilerArgs += '/DQA_BUILD'

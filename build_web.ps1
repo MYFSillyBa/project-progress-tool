@@ -1,4 +1,4 @@
-param([string]$OutputFolder = 'bin', [string]$ExeName = 'ProgressDesk.exe')
+﻿param([string]$OutputFolder = 'bin', [string]$ExeName = 'ProgressDesk.exe')
 $ErrorActionPreference = 'Stop'
 $sdk = Join-Path $PSScriptRoot 'deps/webview2'
 $version = '1.0.4314.35'
@@ -14,7 +14,7 @@ $compiler = Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
 $wpf = Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319/WPF'
 Push-Location $PSScriptRoot
 try {
-    & $compiler /nologo /utf8output /codepage:65001 /target:winexe /platform:x64 /main:ProgressDesk.DesktopProgram "/out:$target/$ExeName" /win32icon:App.ico "/r:$wpf/PresentationFramework.dll" "/r:$wpf/PresentationCore.dll" "/r:$wpf/WindowsBase.dll" /r:System.Xaml.dll /r:System.Web.Extensions.dll /r:System.Drawing.dll "/r:$sdk/lib/net462/Microsoft.Web.WebView2.Core.dll" "/r:$sdk/lib/net462/Microsoft.Web.WebView2.Wpf.dll" /resource:ui/index.html,ProgressDesk.Web.index.html /resource:ui/app.css,ProgressDesk.Web.app.css /resource:ui/app.js,ProgressDesk.Web.app.js TaskStore.cs ProjectCatalog.cs DesktopHost.cs AssemblyInfo.cs
+    & $compiler /nologo /utf8output /codepage:65001 /target:winexe /platform:x64 /main:ProgressDesk.DesktopProgram "/out:$target/$ExeName" /win32icon:App.ico "/r:$wpf/PresentationFramework.dll" "/r:$wpf/PresentationCore.dll" "/r:$wpf/WindowsBase.dll" /r:System.Xaml.dll /r:System.Web.Extensions.dll /r:System.Net.Http.dll /r:System.Drawing.dll "/r:$sdk/lib/net462/Microsoft.Web.WebView2.Core.dll" "/r:$sdk/lib/net462/Microsoft.Web.WebView2.Wpf.dll" /resource:ui/index.html,ProgressDesk.Web.index.html /resource:ui/app.css,ProgressDesk.Web.app.css /resource:ui/app.js,ProgressDesk.Web.app.js TaskStore.cs ProjectCatalog.cs DesktopHost.cs UpdateChecker.cs AssemblyInfo.cs
     if($LASTEXITCODE -ne 0) { throw 'Web desktop build failed.' }
     foreach($library in 'Microsoft.Web.WebView2.Core.dll','Microsoft.Web.WebView2.Wpf.dll') {
         $source = Join-Path $sdk "lib/net462/$library"

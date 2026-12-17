@@ -3,11 +3,12 @@ Name "进度工作台"
 RequestExecutionLevel user
 SetCompressor /SOLID lzma
 BrandingText "进度工作台"
-VIProductVersion "1.0.0.0"
+VIProductVersion "${PRODUCT_VERSION_FULL}"
 
 !include "MUI2.nsh"
 !include "x64.nsh"
 !include "WinVer.nsh"
+!include "FileFunc.nsh"
 
 !define APP_FILE "进度工作台.exe"
 !define UNINSTALL_KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\ProgressDesk"
@@ -22,9 +23,11 @@ VIProductVersion "1.0.0.0"
 !endif
 !define DATA_DIR "${DATA_PARENT}\Data"
 
-InstallDir "$LOCALAPPDATA\Programs\ProgressDesk"
+!define DEFAULT_APP_DIR "$LOCALAPPDATA\Programs\ProgressDesk"
+InstallDir "${DEFAULT_APP_DIR}"
 !ifndef QA_BUILD
   InstallDirRegKey HKCU "${UNINSTALL_KEY}" "InstallLocation"
+  Var InstalledDir
 !endif
 !define MUI_ICON "App.ico"
 !define MUI_UNICON "App.ico"
@@ -35,6 +38,7 @@ InstallDir "$LOCALAPPDATA\Programs\ProgressDesk"
 !insertmacro MUI_PAGE_WELCOME
 !define MUI_DIRECTORYPAGE_TEXT_TOP "点击「浏览」选择程序安装目录。项目数据保存在当前用户的应用数据目录。"
 !ifndef QA_BUILD
+  !define MUI_PAGE_CUSTOMFUNCTION_SHOW ShowInstallDirectory
   !define MUI_PAGE_CUSTOMFUNCTION_LEAVE CheckInstallDirectory
 !endif
 !insertmacro MUI_PAGE_DIRECTORY
@@ -46,8 +50,8 @@ InstallDir "$LOCALAPPDATA\Programs\ProgressDesk"
 
 VIAddVersionKey /LANG=${LANG_SIMPCHINESE} "ProductName" "进度工作台"
 VIAddVersionKey /LANG=${LANG_SIMPCHINESE} "FileDescription" "进度工作台安装程序"
-VIAddVersionKey /LANG=${LANG_SIMPCHINESE} "ProductVersion" "1.0.0"
-VIAddVersionKey /LANG=${LANG_SIMPCHINESE} "FileVersion" "1.0.0"
+VIAddVersionKey /LANG=${LANG_SIMPCHINESE} "ProductVersion" "${PRODUCT_VERSION}"
+VIAddVersionKey /LANG=${LANG_SIMPCHINESE} "FileVersion" "${PRODUCT_VERSION}"
 VIAddVersionKey /LANG=${LANG_SIMPCHINESE} "LegalCopyright" " "
 
 Function .onInit
@@ -57,17 +61,34 @@ Function .onInit
     SetErrorLevel 1
     Abort
   ${EndIf}
+!ifndef QA_BUILD
+  ReadRegStr $0 HKCU "${UNINSTALL_KEY}" "InstallLocation"
+  StrCmp $0 "" done
+  GetFullPathName $0 "$0"
+  IfFileExists "$0\${APP_FILE}" installed
+  GetFullPathName $1 "$INSTDIR"
+  StrCmp $0 $1 0 done
+  StrCpy $INSTDIR "${DEFAULT_APP_DIR}"
+  Goto done
+installed:
+  StrCpy $InstalledDir "$0"
+done:
+!endif
 FunctionEnd
 
 !ifndef QA_BUILD
+Function ShowInstallDirectory
+  ${If} $InstalledDir != ""
+    !insertmacro MUI_HEADER_TEXT "选择安装位置" "已找到现有安装，可使用原路径覆盖安装。"
+  ${EndIf}
+FunctionEnd
+
 Function CheckInstallDirectory
-  ReadRegStr $0 HKCU "${UNINSTALL_KEY}" "InstallLocation"
-  StrCmp $0 "" done
-  IfFileExists "$0\${APP_FILE}" 0 done
-  GetFullPathName $0 "$0"
-  GetFullPathName $1 "$INSTDIR"
-  StrCmp $0 $1 done
-  MessageBox MB_ICONINFORMATION "现有安装位于：$\r$\n$0$\r$\n$\r$\n如需更换目录，请先从 Windows 的「已安装的应用」卸载。任务和设置会保留。" /SD IDOK
+  StrCmp $InstalledDir "" done
+  IfFileExists "$InstalledDir\${APP_FILE}" 0 done
+  GetFullPathName $0 "$INSTDIR"
+  StrCmp $InstalledDir $0 done
+  MessageBox MB_ICONINFORMATION "现有安装位于：$\r$\n$InstalledDir$\r$\n$\r$\n如需更换目录，请先从 Windows 的「已安装的应用」卸载。任务和设置会保留。" /SD IDOK
   Abort
 done:
 FunctionEnd
@@ -103,6 +124,11 @@ FunctionEnd
 
 Function ImportPortableData
   IfFileExists "${DATA_DIR}\." done
+  ${GetParameters} $0
+  ${GetOptions} "$0" "/IMPORTDATA=" $0
+  StrCmp $0 "" check_portable
+  IfFileExists "$0\projects\default\project_tasks.json" found
+check_portable:
   GetFullPathName $0 "$EXEDIR\..\data"
   IfFileExists "$0\projects\default\project_tasks.json" found
   GetFullPathName $0 "$EXEDIR\data"
@@ -118,9 +144,10 @@ found:
   IfErrors failed
   CopyFiles /SILENT "$0" "$1"
   IfErrors failed
-  IfFileExists "$1\data\projects\default\project_tasks.json" 0 failed
+  ${GetFileName} "$0" $2
+  IfFileExists "$1\$2\projects\default\project_tasks.json" 0 failed
   ClearErrors
-  Rename "$1\data" "${DATA_DIR}"
+  Rename "$1\$2" "${DATA_DIR}"
   IfErrors failed
   RMDir "$1"
   DetailPrint "已导入便携版项目数据。"
@@ -150,7 +177,7 @@ Section "进度工作台"
 !ifndef QA_BUILD
   CreateShortcut "$SMPROGRAMS\进度工作台.lnk" "$INSTDIR\${APP_FILE}"
   WriteRegStr HKCU "${UNINSTALL_KEY}" "DisplayName" "进度工作台"
-  WriteRegStr HKCU "${UNINSTALL_KEY}" "DisplayVersion" "1.0.0"
+  WriteRegStr HKCU "${UNINSTALL_KEY}" "DisplayVersion" "${PRODUCT_VERSION}"
   WriteRegStr HKCU "${UNINSTALL_KEY}" "DisplayIcon" "$INSTDIR\${APP_FILE}"
   WriteRegStr HKCU "${UNINSTALL_KEY}" "InstallLocation" "$INSTDIR"
   WriteRegStr HKCU "${UNINSTALL_KEY}" "UninstallString" '"$INSTDIR\Uninstall.exe"'
