@@ -310,7 +310,17 @@ form input, form select, form textarea { font-weight: 400; }
 .update-versions dt { color: var(--muted); }
 .update-versions dd { margin: 0; }
 #update-latest { font-weight: 650; }
+.update-dialog { width: 560px; }
+.update-notes { padding: 10px 12px; margin-bottom: 14px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--subtle); }
+.update-notes h3 { margin-bottom: 5px; }
+#update-notes { max-height: 220px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 13px; }
 .update-download { display: grid; gap: 6px; margin: 0 0 14px; }
+.update-actions { display: flex; align-items: flex-end; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+.update-actions .dialog-actions { margin-left: auto; }
+.update-preference { display: grid; gap: 1px; cursor: pointer; font-size: 13px; }
+.update-preference span { display: flex; align-items: center; gap: 5px; }
+.update-preference input { margin: 0; width: 15px; height: 15px; }
+.update-preference small { padding-left: 20px; color: var(--muted); font-size: 11px; }
 
 .update-progress-label { display: flex; justify-content: space-between; gap: 8px; font-size: 13px; color: var(--muted); }
 .update-progress-label strong { margin-left: auto; color: var(--ink); }

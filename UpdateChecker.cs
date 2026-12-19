@@ -19,10 +19,30 @@ namespace ProgressDesk
     {
         public string version;
         public string tag;
+        public string notes;
         public bool has_installer;
+        public bool force_update;
         internal long InstallerSize;
         internal string InstallerDigest;
         internal bool PreferMirror;
+
+        internal ReleaseManifest ToManifest()
+        {
+            return new ReleaseManifest {
+                tag = tag, size = InstallerSize, sha256 = InstallerDigest.Substring("sha256:".Length),
+                notes = notes, force_update = force_update, prefer_mirror = PreferMirror
+            };
+        }
+    }
+
+    class ReleaseManifest
+    {
+        public string tag { get; set; }
+        public long size { get; set; }
+        public string sha256 { get; set; }
+        public string notes { get; set; }
+        public bool force_update { get; set; }
+        public bool prefer_mirror { get; set; }
     }
 
     class UpdateChecker
@@ -32,19 +52,14 @@ namespace ProgressDesk
         const string MirrorRepository = "https://gitee.com/myfsillyb/project-progress-tool";
         const string MirrorManifest = MirrorRepository + "/raw/main/updates/latest.json";
         const string InstallerAsset = "ProgressDesk-Setup.exe";
+        const string ForceUpdateMarker = "<!-- progressdesk:force-update -->";
         readonly HttpClient client;
         readonly Version installed;
-
-        class MirrorRelease
-        {
-            public string tag { get; set; }
-            public long size { get; set; }
-            public string sha256 { get; set; }
-        }
 
         class GitHubRelease
         {
             public string tag_name { get; set; }
+            public string body { get; set; }
             public bool draft { get; set; }
             public bool prerelease { get; set; }
             public GitHubAsset[] assets { get; set; }
@@ -88,8 +103,11 @@ namespace ProgressDesk
                     if(version == null) return null;
                     var installer = (release.assets ?? new GitHubAsset[0]).FirstOrDefault(asset =>
                         asset != null && asset.name == InstallerAsset && asset.state == "uploaded" && asset.size > 0 && ValidDigest(asset.digest));
+                    var notes = (release.body ?? "").Split('\n');
                     return new ReleaseUpdate {
                         tag = tag, version = version.ToString(3), has_installer = installer != null,
+                        notes = String.Join("\n",notes.Where(line => line.Trim() != ForceUpdateMarker)).Trim(),
+                        force_update = notes.Any(line => line.Trim() == ForceUpdateMarker),
                         InstallerSize = installer == null ? 0 : installer.size,
                         InstallerDigest = installer == null ? null : installer.digest
                     };
@@ -105,13 +123,8 @@ namespace ProgressDesk
                 using(var response = await GetWithRedirects(new Uri(MirrorManifest), HttpCompletionOption.ResponseContentRead, timeout.Token).ConfigureAwait(false))
                 {
                     var text = await response.Content.ReadAsStringAsync().ConfigureAwait(false);
-                    var release = new JavaScriptSerializer().Deserialize<MirrorRelease>(text);
-                    if(release == null) return null;
-                    Version version = NewerVersion(release.tag);
-                    string digest = "sha256:" + release.sha256;
-                    if(version == null || release.size <= 0 || !ValidDigest(digest)) return null;
-                    return new ReleaseUpdate { tag = release.tag, version = version.ToString(3),
-                        has_installer = true, InstallerSize = release.size, InstallerDigest = digest, PreferMirror = true };
+                    var manifest = new JavaScriptSerializer().Deserialize<ReleaseManifest>(text);
+                    return FromManifest(manifest,true);
                 }
             }
             catch (Exception error)
@@ -120,6 +133,24 @@ namespace ProgressDesk
                     error is ArgumentException || error is InvalidOperationException) return null;
                 throw;
             }
+        }
+
+        internal ReleaseUpdate RestorePending(ReleaseManifest manifest)
+        {
+            return manifest == null ? null : FromManifest(manifest,manifest.prefer_mirror);
+        }
+
+        ReleaseUpdate FromManifest(ReleaseManifest manifest, bool preferMirror)
+        {
+            if(manifest == null) return null;
+            Version version = NewerVersion(manifest.tag);
+            string digest = "sha256:" + manifest.sha256;
+            if(version == null || manifest.size <= 0 || !ValidDigest(digest)) return null;
+            return new ReleaseUpdate {
+                tag = manifest.tag, version = version.ToString(3), notes = manifest.notes ?? "",
+                force_update = manifest.force_update, has_installer = true, InstallerSize = manifest.size,
+                InstallerDigest = digest, PreferMirror = preferMirror
+            };
         }
 
         Version NewerVersion(string tag)

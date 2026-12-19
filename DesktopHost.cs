@@ -17,6 +17,7 @@ namespace ProgressDesk
     {
         public bool light = true;
         public bool auto_refresh = true;
+        public bool startup_update = true;
         public double refresh_seconds = 1.5;
         public string layout = "board";
         public string active_project_id = ProjectCatalog.DefaultId;
@@ -38,6 +39,7 @@ namespace ProgressDesk
         readonly UpdateChecker updateChecker = new UpdateChecker(AppVersion);
         Task<ReleaseUpdate> updateCheck;
         ReleaseUpdate availableRelease;
+        ReleaseUpdate pendingRelease;
         string downloadedInstaller;
         ReleaseUpdate downloadedRelease;
         DesktopSettings settings = new DesktopSettings();
@@ -114,18 +116,55 @@ namespace ProgressDesk
 
         void SaveSettings()
         {
-            string path = Path.Combine(home,"ui_settings.json");
+            WriteJsonFile(Path.Combine(home,"ui_settings.json"),settings);
+        }
+
+        void WriteJsonFile(string path, object value)
+        {
             using(var guard = new FileStream(path + ".lock", FileMode.OpenOrCreate, FileAccess.Write, FileShare.None))
             {
                 string temp = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
                 try
                 {
-                    File.WriteAllText(temp,json.Serialize(settings));
+                    File.WriteAllText(temp,json.Serialize(value));
                     if(File.Exists(path)) File.Replace(temp,path,null);
                     else File.Move(temp,path);
                 }
                 finally { if(File.Exists(temp)) File.Delete(temp); }
             }
+        }
+
+        string PendingUpdatePath { get { return Path.Combine(home,"pending_update.json"); } }
+
+        ReleaseUpdate LoadPendingUpdate()
+        {
+            string path = PendingUpdatePath;
+            try
+            {
+                using(var guard = new FileStream(path + ".lock",FileMode.OpenOrCreate,FileAccess.Write,FileShare.None))
+                {
+                    if(!File.Exists(path)) return null;
+                    var manifest = json.Deserialize<ReleaseManifest>(File.ReadAllText(path));
+                    var release = updateChecker.RestorePending(manifest);
+                    if(release == null) File.Delete(path);
+                    return release;
+                }
+            }
+            catch(Exception error)
+            {
+                if(!(error is IOException) && !(error is UnauthorizedAccessException) &&
+                    !(error is ArgumentException) && !(error is InvalidOperationException)) throw;
+                Send(new { type = "update-notice", message = "无法读取待更新记录，请重新检查更新。" });
+                return null;
+            }
+        }
+
+        ReleaseUpdate RequireDownloadableRelease(string tag)
+        {
+            var release = availableRelease != null && availableRelease.tag == tag ? availableRelease : pendingRelease;
+            if(release == null || release.tag != tag || !release.has_installer)
+                throw new InvalidOperationException("当前版本没有可下载的安装包，请重新检查更新。");
+            return release;
         }
 
         void RequireActiveProject(Dictionary<string,object> message)
@@ -146,7 +185,8 @@ namespace ProgressDesk
             ReleaseUpdate release;
             try { release = await CheckUpdates(); }
             catch (Exception) { return; }
-            if(!closing && release != null) Send(new { type = "update-available", release = release });
+            if(!closing && release != null && (settings.startup_update || release.force_update))
+                Send(new { type = "update-available", release = release });
         }
 
         async void Message(object sender,CoreWebView2WebMessageReceivedEventArgs args)
@@ -163,8 +203,14 @@ namespace ProgressDesk
                     else if(!inspect)
                     {
                         updateTimer.Start();
+                        pendingRelease = LoadPendingUpdate();
                         if(Environment.GetCommandLineArgs().Contains("--skip-update-once"))
                             Send(new { type = "update-failed" });
+                        else if(pendingRelease != null)
+                        {
+                            availableRelease = pendingRelease;
+                            Send(new { type = "update-available", release = pendingRelease, scheduled = true });
+                        }
                         else await CheckAutomatically();
                     }
                     return;
@@ -182,22 +228,25 @@ namespace ProgressDesk
                     if(!closing) Send(new { type = "reply", request = request, state = release });
                     return;
                 }
+                if(op == "scheduleUpdate")
+                {
+                    var release = RequireDownloadableRelease(Value(message,"tag"));
+                    WriteJsonFile(PendingUpdatePath,release.ToManifest());
+                    pendingRelease = release;
+                    Send(new { type = "reply", request = request });
+                    return;
+                }
                 if(op == "downloadUpdate")
                 {
-                    var release = availableRelease;
-                    if(release == null || release.tag != Value(message,"tag") || !release.has_installer)
-                        throw new InvalidOperationException("当前版本没有可下载的安装包，请重新检查更新。");
+                    var release = RequireDownloadableRelease(Value(message,"tag"));
                     try
                     {
-                        if(downloadedRelease == null || downloadedRelease.tag != release.tag || !File.Exists(downloadedInstaller))
-                        {
-                            string directory = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"ProgressDesk","Updates");
-                            var progress = new Progress<long>(bytes => {
-                                if(!closing) Send(new { type = "update-progress", tag = release.tag, bytes = bytes, total = release.InstallerSize });
-                            });
-                            downloadedInstaller = await updateChecker.DownloadAsync(release,directory,progress);
-                            downloadedRelease = release;
-                        }
+                        string directory = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"ProgressDesk","Updates");
+                        var progress = new Progress<long>(bytes => {
+                            if(!closing) Send(new { type = "update-progress", tag = release.tag, bytes = bytes, total = release.InstallerSize });
+                        });
+                        downloadedInstaller = await updateChecker.DownloadAsync(release,directory,progress);
+                        downloadedRelease = release;
                     }
                     catch(Exception ex)
                     {
@@ -265,9 +314,12 @@ namespace ProgressDesk
                 }
                 else if(op == "settings")
                 {
+                    var previous = settings;
                     settings = json.Deserialize<DesktopSettings>(json.Serialize(message["settings"]));
                     settings.active_project_id = activeProject;
-                    SaveSettings(); Theme(); ConfigureTimer();
+                    try { SaveSettings(); }
+                    catch { settings = previous; throw; }
+                    Theme(); ConfigureTimer();
                     Send(new { type = "reply", request = request, state = new { settings = settings } }); return;
                 }
                 else if(op == "open")
@@ -281,7 +333,7 @@ namespace ProgressDesk
                 bool hasState = op == "update" || op == "add" || op == "createProject" || op == "switchProject" || op == "renameProject";
                 Send(new { type = "reply", request = request, state = hasState ? State() : null });
             }
-            catch(Exception error) { if(String.IsNullOrEmpty(request)) Send(new { type = "error", error = error.Message }); else Send(new { type = "reply", request = request, error = error.Message }); }
+            catch(Exception error) { if(closing) return; if(String.IsNullOrEmpty(request)) Send(new { type = "error", error = error.Message }); else Send(new { type = "reply", request = request, error = error.Message }); }
         }
         void ConfigureTimer()
         {

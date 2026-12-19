@@ -22,9 +22,10 @@ let activityDays = 7, p0OpenOnly = false;
 let selectedId = null, drawerTab = 'detail', dirtyNote = false, noteTimer, external = null;
 let projectMode = 'createProject', switchingProject = false;
 let editingModule = null, removingModule = null, moduleBusy = false;
-let checkingUpdates = false, downloadingUpdate = false, installingUpdate = false;
-let offeredUpdate = null, postponedTag = null, updateReady = false, installTimer;
+let checkingUpdates = false, downloadingUpdate = false;
+let offeredUpdate = null, dismissedTag = null, updateReady = false, updateAction = null, scheduledOnStartup = false;
 let mutationCount = 0, mutationTail = Promise.resolve(), requestNumber = 0, toastTimer;
+let preferenceTail = Promise.resolve();
 const replies = new Map(), childDrafts = new Map();
 
 function request(op, data = {}) {
@@ -45,11 +46,12 @@ function receive(message) {
   if(dirtyNote || mutationCount) {showExternal(message.state);}
   else applyState(message.state);
  } else if(message.type === 'error') {if(!state){$('#heading-copy').textContent=message.error;$('#overview-page').innerHTML=`<div class="analytics-error"><h2>任务文件暂时无法读取</h2><p>${escapeHtml(message.error)}</p><button class="primary" data-retry-load>重新读取任务</button></div>`;$('#app').setAttribute('aria-busy','false');}toast(message.error,true);}
- else if(message.type === 'update-available') queueUpdate(message.release);
+ else if(message.type === 'update-available') queueUpdate(message.release,false,message.scheduled === true);
  else if(message.type === 'update-progress' && downloadingUpdate && offeredUpdate?.tag === message.tag) {
   renderDownloadProgress(message.bytes,message.total);
  }
  else if(message.type === 'update-failed') toast('自动安装未完成，已重新打开工作台。',true);
+ else if(message.type === 'update-notice') toast(message.message,true);
  else if(message.type === 'close-request') flush().then(() => window.chrome.webview.postMessage({op:'closeReady'})).catch(error => toast('当前输入未保存：'+error.message,true));
 }
 function applyState(next) {
@@ -62,33 +64,48 @@ function applyState(next) {
  if($('#modules-dialog').open) renderModuleManager();
  showPendingUpdate();
 }
-function queueUpdate(release, force = false) {
- if(!release || installingUpdate || downloadingUpdate) return;
+function queueUpdate(release, manual = false, scheduled = false) {
+ if(!release) return;
  if(offeredUpdate?.tag === release.tag) {
-  if(force) {
-   postponedTag = null;
-   showPendingUpdate();
-  }
-  return;
+  if(manual || (release.force_update && !offeredUpdate.force_update)) dismissedTag = null;
+  if(!updateAction) offeredUpdate = release;
+ } else {
+  if(updateAction) return;
+  offeredUpdate = release;
+  updateReady = false;
+  dismissedTag = null;
+  scheduledOnStartup = scheduled;
+  $('#update-progress').hidden = true;
+  $('#update-progress-label').hidden = true;
+  $('#download-status').textContent = release.has_installer ? '' : '该版本暂未提供可校验的安装包。';
  }
- offeredUpdate = release;
- updateReady = false;
- postponedTag = null;
+ renderUpdateOffer();
+ showPendingUpdate();
+}
+function renderUpdateOffer() {
+ const release = offeredUpdate;
+ $('#update-title').textContent = release.force_update ? '发现重要更新' : '发现新版本';
  $('#update-current').textContent = state.app_version;
  $('#update-latest').textContent = release.version;
- downloadUpdate();
- showPendingUpdate();
+ $('#update-notes').textContent = (release.notes || '').trim().replace(/^#{1,6}\s+/gm,'').replace(/^[-*]\s+/gm,'• ') || '该版本暂无详细更新说明。';
+ renderUpdateControls();
+}
+function renderUpdateControls() {
+ const disabled = !offeredUpdate?.has_installer || !!updateAction;
+ $('#postpone-update').disabled = disabled;
+ $('#install-update').disabled = disabled;
+ $('#update-dialog .close-button').disabled = updateAction === 'now';
+ $('#no-auto-update').checked = state.settings.startup_update === false;
 }
 function showPendingUpdate() {
  const dialog = $('#update-dialog');
- if(!state || !offeredUpdate || postponedTag === offeredUpdate.tag || switchingProject) return;
+ if(!state || !offeredUpdate || dismissedTag === offeredUpdate.tag || switchingProject) return;
  if(!dialog.open && $('dialog[open]')) return;
+ renderUpdateControls();
  if(!dialog.open) dialog.showModal();
- if(updateReady && !installingUpdate && !installTimer) {
-  installTimer = setTimeout(() => {
-   installTimer = null;
-   installUpdate();
-  }, 1500);
+ if(scheduledOnStartup && !updateAction) {
+  scheduledOnStartup = false;
+  chooseUpdate('now');
  }
 }
 function renderDownloadProgress(bytes, total) {
@@ -99,14 +116,6 @@ function renderDownloadProgress(bytes, total) {
  $('#download-status').textContent = percent === 100 ? '正在校验安装包…' : '正在下载更新…';
 }
 async function downloadUpdate() {
- if(downloadingUpdate) return;
- $('#update-progress').hidden = true;
- $('#update-progress-label').hidden = true;
- $('#retry-download').hidden = true;
- if(!offeredUpdate.has_installer) {
-  $('#download-status').textContent = '该版本暂未提供可校验的安装包。';
-  return;
- }
  downloadingUpdate = true;
  updateReady = false;
  $('#update-progress').value = 0;
@@ -119,33 +128,44 @@ async function downloadUpdate() {
   await request('downloadUpdate',{tag:offeredUpdate.tag});
   $('#update-progress').value = 100;
   $('#update-percent').textContent = '100%';
-  $('#download-status').textContent = '下载完成，即将自动安装并重启…';
   updateReady = true;
- } catch(error) {
-  $('#download-status').textContent = error.message;
-  $('#retry-download').hidden = false;
  } finally {
   downloadingUpdate = false;
-  showPendingUpdate();
  }
 }
-async function installUpdate() {
- if(installingUpdate || !updateReady || postponedTag === offeredUpdate.tag || !$('#update-dialog').open) return;
- installingUpdate = true;
- $('#download-status').textContent = '正在保存数据并启动更新…';
+async function chooseUpdate(action) {
+ if(updateAction || !offeredUpdate?.has_installer) return;
+ updateAction = action;
+ renderUpdateControls();
+ let scheduled = false, restarting = false;
  try {
-  await flush();
-  if(postponedTag === offeredUpdate.tag || !$('#update-dialog').open) {
-   installingUpdate = false;
+  if(action === 'later') {
+   await request('scheduleUpdate',{tag:offeredUpdate.tag});
+   scheduled = true;
+   dismissedTag = offeredUpdate.tag;
+   $('#update-dialog').close();
+   toast('已安排下次启动时更新，正在后台准备安装包。');
+  }
+  if(!updateReady) await downloadUpdate();
+  if(action === 'later') {
+   $('#download-status').textContent = '下载完成，下次启动时自动安装。';
+   toast('更新已准备就绪，下次打开软件时自动安装。');
    return;
   }
+  $('#download-status').textContent = '正在保存数据并启动更新…';
+  await flush();
   await request('installUpdate',{tag:offeredUpdate.tag});
+  restarting = true;
   window.chrome.webview.postMessage({op:'closeReady'});
  } catch(error) {
-  installingUpdate = false;
   updateReady = false;
   $('#download-status').textContent = error.message;
-  $('#retry-download').hidden = false;
+  if(scheduled) toast('后台下载未完成，下次启动将继续更新。',true);
+ } finally {
+  if(!restarting) {
+   updateAction = null;
+   renderUpdateControls();
+  }
  }
 }
 async function checkForUpdates() {
@@ -479,6 +499,7 @@ function refreshDrawer() {
  }
 }
 async function closeDialog(id) {
+ if(id === 'update-dialog' && updateAction === 'now') return;
  if(id === 'task-drawer') await flush();
  $('#'+id).close(); if(id === 'task-drawer') selectedId = null;
 }
@@ -506,15 +527,24 @@ async function saveNote() {
  await updateTask(id,{notes:value});
  if(selectedId === id && $('#detail-notes')?.value === value) dirtyNote = false;
 }
-async function flush() { await saveNote(); await mutationTail; }
-async function setPreference(changes) {
- const next = await request('settings',{settings:{...state.settings,...changes}});
- applyState({...state,settings:next.settings}); if($('#settings-dialog').open) renderSettings();
+async function flush() { await saveNote(); await mutationTail; await preferenceTail; }
+function setPreference(changes) {
+ const job = preferenceTail.then(async () => {
+  try {
+   const next = await request('settings',{settings:{...state.settings,...changes}});
+   applyState({...state,settings:next.settings});
+  } finally {
+   if($('#settings-dialog').open) renderSettings();
+   if($('#update-dialog').open) renderUpdateControls();
+  }
+ });
+ preferenceTail = job.catch(() => {});
+ return job;
 }
 function renderSettings() {
  $('#settings-content').innerHTML = `<section class="settings-section"><h3>界面主题</h3><div class="theme-options">${['light','dark'].map(theme => `<button class="theme-option ${state.settings.light === (theme === 'light') ? 'selected' : ''}" data-theme-option="${theme}"><span>${theme === 'light' ? '浅色' : '深色'}${state.settings.light === (theme === 'light') ? icon('check') : ''}</span></button>`).join('')}</div></section>
  <section class="settings-section"><h3>保持数据同步</h3><label class="setting-row">自动检测任务文件变化<input class="switch" id="auto-refresh" type="checkbox" ${state.settings.auto_refresh ? 'checked' : ''}></label><label class="setting-row">刷新间隔<select id="refresh-interval">${[1.5,3,5].map(seconds => `<option value="${seconds}" ${state.settings.refresh_seconds === seconds ? 'selected' : ''}>${seconds} 秒</option>`).join('')}</select></label></section>
- <section class="settings-section"><h3>项目与数据</h3><div class="file-path">${escapeHtml(state.file)}</div><div class="setting-buttons"><button data-open="tasks">打开任务文件 ↗</button><button data-open="folder">打开项目目录 ↗</button><button data-copy>复制路径</button><button id="rename-project">重命名项目</button></div></section><section class="settings-section"><h3>关于工作台</h3><div class="setting-row"><span>版本 ${escapeHtml(state.app_version)}</span><button id="check-updates" type="button" ${checkingUpdates ? 'disabled' : ''}>检查更新</button></div><p id="update-status" class="settings-about" role="status">${checkingUpdates ? '正在检查…' : ''}</p></section>`;
+ <section class="settings-section"><h3>项目与数据</h3><div class="file-path">${escapeHtml(state.file)}</div><div class="setting-buttons"><button data-open="tasks">打开任务文件 ↗</button><button data-open="folder">打开项目目录 ↗</button><button data-copy>复制路径</button><button id="rename-project">重命名项目</button></div></section><section class="settings-section"><h3>软件更新</h3><label class="setting-row">启动时检测更新<input class="switch" id="startup-update" type="checkbox" ${state.settings.startup_update !== false ? 'checked' : ''}></label><p class="settings-about">关闭后仅提示重要更新，可随时手动检查。</p><div class="setting-row"><span>版本 ${escapeHtml(state.app_version)}</span><button id="check-updates" type="button" ${checkingUpdates ? 'disabled' : ''}>检查更新</button></div><p id="update-status" class="settings-about" role="status">${checkingUpdates ? '正在检查…' : ''}</p></section>`;
 }
 function formatTime(value) {
  if(!value) return '尚无记录'; const date = new Date(value);
@@ -556,7 +586,8 @@ document.addEventListener('click', async event => {
   if(button.hasAttribute('data-copy')) {await request('copyPath');toast('任务文件路径已复制');}
   if(button.id === 'theme-toggle' || button.hasAttribute('data-theme-toggle')) await setPreference({light:!state.settings.light});
   if(button.id === 'check-updates') await checkForUpdates();
-  if(button.id === 'retry-download') await downloadUpdate();
+  if(button.id === 'postpone-update') await chooseUpdate('later');
+  if(button.id === 'install-update') await chooseUpdate('now');
   if(button.id === 'settings-button') {await flush();renderSettings();$('#settings-dialog').showModal();}
   if(button.id === 'new-project' || button.id === 'rename-project') {await flush();openProjectDialog(button.id === 'rename-project');}
   if(button.id === 'new-task') {
@@ -614,6 +645,8 @@ document.addEventListener('change', async event => {
   }
   if(input.id === 'auto-refresh') await setPreference({auto_refresh:input.checked});
   if(input.id === 'refresh-interval') await setPreference({refresh_seconds:Number(input.value)});
+  if(input.id === 'startup-update') await setPreference({startup_update:input.checked});
+  if(input.id === 'no-auto-update') await setPreference({startup_update:!input.checked});
  } catch(error) {toast(error.message,true);}
 });
 $('#module-form').addEventListener('submit', async event => {
@@ -647,9 +680,7 @@ $('#new-form').addEventListener('submit', async event => {
  finally {submit.disabled=false;}
 });
 $('#update-dialog').addEventListener('close',() => {
- postponedTag = offeredUpdate?.tag;
- clearTimeout(installTimer);
- installTimer = null;
+ dismissedTag = offeredUpdate?.tag;
 });
 $$('dialog').forEach(dialog => {
  dialog.addEventListener('close',showPendingUpdate);
