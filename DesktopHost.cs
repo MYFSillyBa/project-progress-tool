@@ -351,7 +351,20 @@ namespace ProgressDesk
                 {
                     string target = Value(message,"target");
                     if(target == "tasks") System.Diagnostics.Process.Start("notepad.exe","\""+store.PathName+"\"");
-                    if(target == "folder") System.Diagnostics.Process.Start("explorer.exe","\""+Path.GetDirectoryName(store.PathName)+"\"");
+                    else if(target == "folder") System.Diagnostics.Process.Start("explorer.exe","\""+Path.GetDirectoryName(store.PathName)+"\"");
+                    else
+                    {
+                        string address;
+                        switch(target)
+                        {
+                            case "gitee-repository": address = "https://gitee.com/myfsillyb/project-progress-tool"; break;
+                            case "gitee-profile": address = "https://gitee.com/myfsillyb"; break;
+                            case "github-repository": address = "https://github.com/MYFSillyBa/project-progress-tool"; break;
+                            case "github-profile": address = "https://github.com/MYFSillyBa"; break;
+                            default: throw new ArgumentException("未知打开目标。");
+                        }
+                        System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(address) { UseShellExecute = true });
+                    }
                 }
                 else if(op == "copyPath") Clipboard.SetText(store.PathName);
                 else throw new ArgumentException("未知操作。");
