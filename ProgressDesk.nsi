@@ -11,6 +11,7 @@ VIProductVersion "${PRODUCT_VERSION_FULL}"
 !include "WinVer.nsh"
 !include "FileFunc.nsh"
 !include "WordFunc.nsh"
+!include "nsDialogs.nsh"
 
 !define APP_FILE "进度工作台.exe"
 !define UNINSTALL_KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\ProgressDesk"
@@ -19,9 +20,11 @@ VIProductVersion "${PRODUCT_VERSION_FULL}"
 !ifdef QA_BUILD
   OutFile "bin\ProgressDesk-InstallerQA.exe"
   !define DATA_PARENT "$INSTDIR"
+  !define DESKTOP_LINK "$INSTDIR\进度工作台.lnk"
 !else
   OutFile "dist\进度工作台-安装包.exe"
   !define DATA_PARENT "$LOCALAPPDATA\ProgressDesk"
+  !define DESKTOP_LINK "$DESKTOP\进度工作台.lnk"
 !endif
 !define DATA_DIR "${DATA_PARENT}\Data"
 
@@ -30,6 +33,8 @@ Var UpdateWorkspace
 Var PortableUpdate
 Var RestartAfterUpdate
 Var UpdatedFromOlderVersion
+Var CreateDesktopLink
+Var DesktopLinkCheckbox
 
 !define DEFAULT_APP_DIR "$LOCALAPPDATA\Programs\ProgressDesk"
 InstallDir "${DEFAULT_APP_DIR}"
@@ -50,6 +55,7 @@ InstallDir "${DEFAULT_APP_DIR}"
   !define MUI_PAGE_CUSTOMFUNCTION_LEAVE CheckInstallDirectory
 !endif
 !insertmacro MUI_PAGE_DIRECTORY
+Page custom DesktopLinkPage DesktopLinkPageLeave
 !insertmacro MUI_PAGE_INSTFILES
 !insertmacro MUI_PAGE_FINISH
 !insertmacro MUI_UNPAGE_CONFIRM
@@ -63,6 +69,7 @@ VIAddVersionKey /LANG=${LANG_SIMPCHINESE} "FileVersion" "${PRODUCT_VERSION}"
 VIAddVersionKey /LANG=${LANG_SIMPCHINESE} "LegalCopyright" " "
 
 Function .onInit
+  StrCpy $CreateDesktopLink ${BST_CHECKED}
   ${IfNot} ${AtLeastWin10}
   ${OrIfNot} ${RunningX64}
     MessageBox MB_ICONSTOP "需要 64 位 Windows 10 或 Windows 11。" /SD IDOK
@@ -80,6 +87,7 @@ Function .onInit
     StrCpy $PortableUpdate "1"
   Call WaitForPreviousApp
   StrCpy $RestartAfterUpdate "1"
+  StrCpy $CreateDesktopLink ${BST_UNCHECKED}
 normal_init:
 !ifndef QA_BUILD
   ReadRegStr $0 HKCU "${UNINSTALL_KEY}" "InstallLocation"
@@ -98,6 +106,22 @@ done:
 bad_update:
   SetErrorLevel 1
   Abort
+FunctionEnd
+
+Function DesktopLinkPage
+  !insertmacro MUI_HEADER_TEXT "快捷方式" "请选择是否在桌面创建快捷方式。"
+  nsDialogs::Create 1018
+  Pop $0
+  StrCmp $0 error 0 +2
+    Abort
+  ${NSD_CreateCheckbox} 0 10u 100% 14u "创建桌面快捷方式"
+  Pop $DesktopLinkCheckbox
+  ${NSD_SetState} $DesktopLinkCheckbox $CreateDesktopLink
+  nsDialogs::Show
+FunctionEnd
+
+Function DesktopLinkPageLeave
+  ${NSD_GetState} $DesktopLinkCheckbox $CreateDesktopLink
 FunctionEnd
 
 Function WaitForPreviousApp
@@ -253,6 +277,9 @@ version_checked:
   FileClose $0
   WriteUninstaller "$INSTDIR\Uninstall.exe"
   Call ImportPortableData
+  ${If} $CreateDesktopLink == ${BST_CHECKED}
+    CreateShortcut "${DESKTOP_LINK}" "$INSTDIR\${APP_FILE}"
+  ${EndIf}
 !ifndef QA_BUILD
   CreateShortcut "$SMPROGRAMS\进度工作台.lnk" "$INSTDIR\${APP_FILE}"
   WriteRegStr HKCU "${UNINSTALL_KEY}" "DisplayName" "进度工作台"
@@ -279,6 +306,7 @@ Section "Uninstall"
   Delete "$INSTDIR\WebView2-NOTICE.txt"
   Delete "$INSTDIR\ProgressDesk.installed"
   Delete "$INSTDIR\ProgressDesk.updated"
+  Delete "${DESKTOP_LINK}"
   Delete "$INSTDIR\Uninstall.exe"
   RMDir "$INSTDIR"
 SectionEnd

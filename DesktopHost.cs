@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Reflection;
+using System.Runtime.InteropServices;
 using System.Threading.Tasks;
 using System.Web.Script.Serialization;
 using System.Windows;
@@ -190,6 +191,30 @@ namespace ProgressDesk
                 throw new InvalidOperationException("当前项目已切换，请重新打开任务。");
         }
 
+        internal static void CreateDesktopShortcut(string desktop, string executable)
+        {
+            if(String.IsNullOrEmpty(desktop) || !Directory.Exists(desktop))
+                throw new InvalidOperationException("无法找到桌面目录。");
+            object shell = Activator.CreateInstance(Type.GetTypeFromProgID("WScript.Shell",true));
+            object shortcut = null;
+            try
+            {
+                string path = Path.Combine(desktop,"进度工作台.lnk");
+                shortcut = shell.GetType().InvokeMember("CreateShortcut",BindingFlags.InvokeMethod,null,shell,new object[] { path });
+                Type type = shortcut.GetType();
+                type.InvokeMember("TargetPath",BindingFlags.SetProperty,null,shortcut,new object[] { executable });
+                type.InvokeMember("WorkingDirectory",BindingFlags.SetProperty,null,shortcut,new object[] { Path.GetDirectoryName(executable) });
+                type.InvokeMember("Description",BindingFlags.SetProperty,null,shortcut,new object[] { "进度工作台" });
+                type.InvokeMember("IconLocation",BindingFlags.SetProperty,null,shortcut,new object[] { executable + ",0" });
+                type.InvokeMember("Save",BindingFlags.InvokeMethod,null,shortcut,null);
+            }
+            finally
+            {
+                if(shortcut != null) Marshal.FinalReleaseComObject(shortcut);
+                Marshal.FinalReleaseComObject(shell);
+            }
+        }
+
         async Task<ReleaseUpdate> CheckUpdates()
         {
             if(updateCheck == null || updateCheck.IsCompleted) updateCheck = updateChecker.CheckAsync();
@@ -367,6 +392,8 @@ namespace ProgressDesk
                     }
                 }
                 else if(op == "copyPath") Clipboard.SetText(store.PathName);
+                else if(op == "createDesktopShortcut")
+                    CreateDesktopShortcut(Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory),Assembly.GetExecutingAssembly().Location);
                 else throw new ArgumentException("未知操作。");
                 bool hasState = op == "update" || op == "add" || op == "createProject" || op == "switchProject" || op == "renameProject";
                 Send(new { type = "reply", request = request, state = hasState ? State() : null });
