@@ -70,6 +70,12 @@
   <div class="dialog-actions"><button id="postpone-update" type="button">稍后更新</button><button id="install-update" class="primary" type="button">更新并重启</button></div>
  </div>
 </dialog>
+<dialog id="update-complete-dialog" class="center-dialog update-dialog" aria-labelledby="update-complete-title">
+ <div class="dialog-heading"><h2 id="update-complete-title">更新成功</h2></div>
+ <div class="update-complete-summary"><span id="update-complete-icon" aria-hidden="true"></span><p>已成功更新至 <strong id="update-complete-version"></strong></p></div>
+ <div class="update-notes"><h3>更新内容</h3><div id="update-complete-notes" class="release-notes"></div></div>
+ <div class="dialog-actions"><button type="button" id="acknowledge-update" class="primary" data-close="update-complete-dialog">确定</button></div>
+</dialog>
 <div id="toast" role="status" class="toast" hidden></div>
 <script src="app.js"></script>
 </body>

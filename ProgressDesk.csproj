@@ -8,6 +8,7 @@
   <EmbeddedResource Include="ui\index.html"><LogicalName>ProgressDesk.Web.index.html</LogicalName></EmbeddedResource>
   <EmbeddedResource Include="ui\app.css"><LogicalName>ProgressDesk.Web.app.css</LogicalName></EmbeddedResource>
   <EmbeddedResource Include="ui\app.js"><LogicalName>ProgressDesk.Web.app.js</LogicalName></EmbeddedResource>
+  <EmbeddedResource Include="ReleaseNotes.md"><LogicalName>ProgressDesk.Web.release-notes.md</LogicalName></EmbeddedResource>
   <None Include="deps\webview2\runtimes\win-x64\native\WebView2Loader.dll"><Link>WebView2Loader.dll</Link><CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory></None>
  </ItemGroup>
  <Import Project="$(MSBuildBinPath)\Microsoft.CSharp.targets"/>

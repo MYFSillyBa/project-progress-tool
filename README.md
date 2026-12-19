@@ -22,9 +22,11 @@ Windows 本地多项目进度管理工具。
 
 工作台默认在启动时和运行期间每小时检查正式版，也可以在「设置」中手动检查。更新优先查询 Gitee 发布清单，清单无可用新版时查询 GitHub 正式 Release。发现新版时会显示版本号和更新内容。选择「稍后更新」会后台下载安装包，下次打开工作台时自动安装。选择「更新并重启」会立即下载、校验并保存数据、安装、重启。待安装更新记录保存在数据目录的 `pending_update.json`，更新完成后自动清理。
 
+成功升级后，首次重新打开工作台会显示「更新成功」弹窗，包含新版版本号和内置的更新说明。确认后清除升级标记，之后正常启动就不会重复提示。
+
 在「设置」关闭「启动时检测更新」，或勾选更新弹窗中的「不自动检测更新」，可以关闭普通自动更新提示。标记为重要更新的版本仍会提示，并保留用户对安装时间的选择。覆盖安装会继续使用现有项目数据。
 
-发布新版时，在 `AssemblyInfo.cs` 中更新版本号，生成安装包，并使用 `v主版本.次版本.修订号` 标签，在 GitHub 与 Gitee 的正式 Release 中上传同一份 `ProgressDesk-Setup.exe`。验证 Gitee 公网下载后，在 `updates/latest.json` 中记录 `tag`、`size`（字节数）、`sha256`（64 位十六进制摘要）、`notes`（更新说明）与 `force_update`（是否为重要更新），并同步两端源码。Gitee 下载失败时，工作台会回退到 GitHub 下载。
+发布新版时，在 `AssemblyInfo.cs` 中更新版本号，在 `ReleaseNotes.md` 中维护本次更新说明，再生成安装包。使用 `v主版本.次版本.修订号` 标签，在 GitHub 与 Gitee 的正式 Release 中上传同一份 `ProgressDesk-Setup.exe`，并使用相同的更新说明。验证 Gitee 公网下载后，在 `updates/latest.json` 中记录 `tag`、`size`（字节数）、`sha256`（64 位十六进制摘要）、`notes`（更新说明）与 `force_update`（是否为重要更新），并同步两端源码。Gitee 下载失败时，工作台会回退到 GitHub 下载。
 
 如需发布即使关闭普通自动检测也会提示的重要更新，将清单的 `force_update` 设为 `true`，并在 GitHub Release 正文中独立添加一行 `<!-- progressdesk:force-update -->`。普通更新使用 `false` 并省略此标记，以保证两个发布通道的提示行为一致。
 

@@ -24,6 +24,7 @@ let projectMode = 'createProject', switchingProject = false;
 let editingModule = null, removingModule = null, moduleBusy = false;
 let checkingUpdates = false, downloadingUpdate = false;
 let offeredUpdate = null, dismissedTag = null, updateReady = false, updateAction = null, scheduledOnStartup = false;
+let completionPending = false, acknowledgingUpdate = false;
 let mutationCount = 0, mutationTail = Promise.resolve(), requestNumber = 0, toastTimer;
 let preferenceTail = Promise.resolve();
 const replies = new Map(), childDrafts = new Map();
@@ -47,6 +48,12 @@ function receive(message) {
   else applyState(message.state);
  } else if(message.type === 'error') {if(!state){$('#heading-copy').textContent=message.error;$('#overview-page').innerHTML=`<div class="analytics-error"><h2>任务文件暂时无法读取</h2><p>${escapeHtml(message.error)}</p><button class="primary" data-retry-load>重新读取任务</button></div>`;$('#app').setAttribute('aria-busy','false');}toast(message.error,true);}
  else if(message.type === 'update-available') queueUpdate(message.release,false,message.scheduled === true);
+ else if(message.type === 'update-complete') {
+  completionPending = true;
+  $('#update-complete-version').textContent = message.version;
+  $('#update-complete-notes').textContent = releaseNotesText(message.notes);
+  showPendingUpdate();
+ }
  else if(message.type === 'update-progress' && downloadingUpdate && offeredUpdate?.tag === message.tag) {
   renderDownloadProgress(message.bytes,message.total);
  }
@@ -87,8 +94,11 @@ function renderUpdateOffer() {
  $('#update-title').textContent = release.force_update ? '发现重要更新' : '发现新版本';
  $('#update-current').textContent = state.app_version;
  $('#update-latest').textContent = release.version;
- $('#update-notes').textContent = (release.notes || '').trim().replace(/^#{1,6}\s+/gm,'').replace(/^[-*]\s+/gm,'• ') || '该版本暂无详细更新说明。';
+ $('#update-notes').textContent = releaseNotesText(release.notes);
  renderUpdateControls();
+}
+function releaseNotesText(notes) {
+ return (notes || '').trim().replace(/^#{1,6}\s+/gm,'').replace(/^[-*]\s+/gm,'• ') || '该版本暂无详细更新说明。';
 }
 function renderUpdateControls() {
  const disabled = !offeredUpdate?.has_installer || !!updateAction;
@@ -98,14 +108,33 @@ function renderUpdateControls() {
  $('#no-auto-update').checked = state.settings.startup_update === false;
 }
 function showPendingUpdate() {
+ if(!state || switchingProject) return;
+ if(completionPending) {
+  const completed = $('#update-complete-dialog');
+  if(!completed.open && !$('dialog[open]')) completed.showModal();
+  return;
+ }
  const dialog = $('#update-dialog');
- if(!state || !offeredUpdate || dismissedTag === offeredUpdate.tag || switchingProject) return;
+ if(!offeredUpdate || dismissedTag === offeredUpdate.tag) return;
  if(!dialog.open && $('dialog[open]')) return;
  renderUpdateControls();
  if(!dialog.open) dialog.showModal();
  if(scheduledOnStartup && !updateAction) {
   scheduledOnStartup = false;
   chooseUpdate('now');
+ }
+}
+async function acknowledgeCompletedUpdate() {
+ if(acknowledgingUpdate || !completionPending) return;
+ acknowledgingUpdate = true;
+ $('#acknowledge-update').disabled = true;
+ try { await request('acknowledgeUpdate'); }
+ catch(error) { toast(error.message,true); }
+ finally {
+  completionPending = false;
+  acknowledgingUpdate = false;
+  $('#acknowledge-update').disabled = false;
+  $('#update-complete-dialog').close();
  }
 }
 function renderDownloadProgress(bytes, total) {
@@ -499,6 +528,7 @@ function refreshDrawer() {
  }
 }
 async function closeDialog(id) {
+ if(id === 'update-complete-dialog') { await acknowledgeCompletedUpdate(); return; }
  if(id === 'update-dialog' && updateAction === 'now') return;
  if(id === 'task-drawer') await flush();
  $('#'+id).close(); if(id === 'task-drawer') selectedId = null;
@@ -692,6 +722,7 @@ document.addEventListener('keydown',event=>{
 });
 $('#search-icon').innerHTML=icon('search');$('#refresh').innerHTML=icon('refresh');
 $('#settings-button').innerHTML=icon('settings')+'<span>设置</span>';
+$('#update-complete-icon').innerHTML=icon('check');
 $$('[data-icon]').forEach(element=>element.innerHTML=icon(element.dataset.icon));
 $$('[data-view]').forEach(button=>button.innerHTML=icon(button.dataset.view));
 if(window.chrome?.webview) {window.chrome.webview.addEventListener('message',event=>receive(event.data));window.chrome.webview.postMessage({op:'ready'});}

@@ -135,6 +135,23 @@ namespace ProgressDesk
         }
 
         string PendingUpdatePath { get { return Path.Combine(home,"pending_update.json"); } }
+        string CompletedUpdatePath { get { return Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"ProgressDesk.updated"); } }
+
+        bool HasCompletedUpdate()
+        {
+            try
+            {
+                return File.Exists(CompletedUpdatePath) && File.ReadAllText(CompletedUpdatePath).Trim() == AppVersion.ToString();
+            }
+            catch(IOException) { return false; }
+            catch(UnauthorizedAccessException) { return false; }
+        }
+
+        void NotifyCompletedUpdate()
+        {
+            if(HasCompletedUpdate() || Environment.GetCommandLineArgs().Contains("--update-complete"))
+                Send(new { type = "update-complete", version = AppVersion.ToString(3), notes = Resource("release-notes.md") });
+        }
 
         ReleaseUpdate LoadPendingUpdate()
         {
@@ -199,12 +216,14 @@ namespace ProgressDesk
                 if(op == "ready")
                 {
                     ready = true; ConfigureTimer(); Send(new { type = "state", state = State() });
+                    bool previousUpdateFailed = Environment.GetCommandLineArgs().Contains("--skip-update-once");
+                    if(!previousUpdateFailed) NotifyCompletedUpdate();
                     if(smoke) await Smoke();
                     else if(!inspect)
                     {
                         updateTimer.Start();
                         pendingRelease = LoadPendingUpdate();
-                        if(Environment.GetCommandLineArgs().Contains("--skip-update-once"))
+                        if(previousUpdateFailed)
                             Send(new { type = "update-failed" });
                         else if(pendingRelease != null)
                         {
@@ -217,6 +236,12 @@ namespace ProgressDesk
                 }
                 if(op == "closeReady") { closing = true; Close(); return; }
                 if(op == "closeTest" && inspect) { Close(); return; }
+                if(op == "acknowledgeUpdate")
+                {
+                    if(HasCompletedUpdate()) File.Delete(CompletedUpdatePath);
+                    Send(new { type = "reply", request = request });
+                    return;
+                }
                 if(op == "checkUpdates")
                 {
                     ReleaseUpdate release;

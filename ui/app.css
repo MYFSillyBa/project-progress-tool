@@ -313,7 +313,10 @@ form input, form select, form textarea { font-weight: 400; }
 .update-dialog { width: 560px; }
 .update-notes { padding: 10px 12px; margin-bottom: 14px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--subtle); }
 .update-notes h3 { margin-bottom: 5px; }
-#update-notes { max-height: 220px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 13px; }
+#update-notes, .release-notes { max-height: 220px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 13px; }
+.update-complete-summary { display: flex; align-items: center; gap: 10px; margin: 8px 0 16px; font-size: 15px; }
+#update-complete-icon { display: grid; place-items: center; width: 34px; height: 34px; border-radius: 50%; color: var(--done); background: var(--subtle); }
+#update-complete-icon svg { width: 21px; height: 21px; }
 .update-download { display: grid; gap: 6px; margin: 0 0 14px; }
 .update-actions { display: flex; align-items: flex-end; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
 .update-actions .dialog-actions { margin-left: auto; }

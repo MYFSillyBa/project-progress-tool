@@ -10,6 +10,7 @@ VIProductVersion "${PRODUCT_VERSION_FULL}"
 !include "x64.nsh"
 !include "WinVer.nsh"
 !include "FileFunc.nsh"
+!include "WordFunc.nsh"
 
 !define APP_FILE "进度工作台.exe"
 !define UNINSTALL_KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\ProgressDesk"
@@ -28,6 +29,7 @@ Var UpdatePid
 Var UpdateWorkspace
 Var PortableUpdate
 Var RestartAfterUpdate
+Var UpdatedFromOlderVersion
 
 !define DEFAULT_APP_DIR "$LOCALAPPDATA\Programs\ProgressDesk"
 InstallDir "${DEFAULT_APP_DIR}"
@@ -116,7 +118,19 @@ done:
 FunctionEnd
 
 Function .onInstSuccess
+  StrCmp $UpdatedFromOlderVersion "1" 0 restart
+  ClearErrors
+  FileOpen $0 "$INSTDIR\ProgressDesk.updated" w
+  IfErrors restart
+  FileWrite $0 "${PRODUCT_VERSION_FULL}"
+  FileClose $0
+restart:
+  ClearErrors
   StrCmp $RestartAfterUpdate "1" 0 done
+  StrCmp $UpdatedFromOlderVersion "1" 0 reopen
+  Exec '"$INSTDIR\${APP_FILE}" --workspace "$UpdateWorkspace" --update-complete'
+  Goto done
+reopen:
   Exec '"$INSTDIR\${APP_FILE}" --workspace "$UpdateWorkspace"'
 done:
 FunctionEnd
@@ -216,6 +230,14 @@ Section "进度工作台"
       Call CheckInstallDirectory
   ${EndIf}
 !endif
+  IfFileExists "$INSTDIR\${APP_FILE}" 0 version_checked
+  ${GetFileVersion} "$INSTDIR\${APP_FILE}" $0
+  StrCmp $0 "" version_checked
+  ${VersionCompare} "${PRODUCT_VERSION_FULL}" "$0" $1
+  StrCmp $1 "1" 0 version_checked
+  StrCpy $UpdatedFromOlderVersion "1"
+version_checked:
+  ClearErrors
   Call InstallWebViewRuntime
   SetOutPath "$INSTDIR"
   File "dist\${APP_FILE}"
@@ -256,6 +278,7 @@ Section "Uninstall"
   Delete "$INSTDIR\WebView2-LICENSE.txt"
   Delete "$INSTDIR\WebView2-NOTICE.txt"
   Delete "$INSTDIR\ProgressDesk.installed"
+  Delete "$INSTDIR\ProgressDesk.updated"
   Delete "$INSTDIR\Uninstall.exe"
   RMDir "$INSTDIR"
 SectionEnd
