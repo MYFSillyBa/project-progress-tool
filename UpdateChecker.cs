@@ -102,9 +102,8 @@ namespace ProgressDesk
             try
             {
                 using(var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(3)))
-                using(var response = await client.GetAsync(MirrorManifest, timeout.Token).ConfigureAwait(false))
+                using(var response = await GetWithRedirects(new Uri(MirrorManifest), HttpCompletionOption.ResponseContentRead, timeout.Token).ConfigureAwait(false))
                 {
-                    if(!response.IsSuccessStatusCode) return null;
                     var text = await response.Content.ReadAsStringAsync().ConfigureAwait(false);
                     var release = new JavaScriptSerializer().Deserialize<MirrorRelease>(text);
                     if(release == null) return null;
@@ -117,7 +116,7 @@ namespace ProgressDesk
             }
             catch (Exception error)
             {
-                if(error is HttpRequestException || error is OperationCanceledException ||
+                if(error is HttpRequestException || error is OperationCanceledException || error is IOException ||
                     error is ArgumentException || error is InvalidOperationException) return null;
                 throw;
             }
@@ -195,7 +194,7 @@ namespace ProgressDesk
                 using(var connect = CancellationTokenSource.CreateLinkedTokenSource(timeout.Token))
                 {
                     connect.CancelAfter(connectTimeout);
-                    using(var response = await GetInstaller(location, connect.Token).ConfigureAwait(false))
+                    using(var response = await GetWithRedirects(location, HttpCompletionOption.ResponseHeadersRead, connect.Token).ConfigureAwait(false))
                     using(var source = await response.Content.ReadAsStreamAsync().ConfigureAwait(false))
                     using(var target = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None, 81920, true))
                     using(var sha256 = SHA256.Create())
@@ -247,27 +246,28 @@ namespace ProgressDesk
             }
         }
 
-        async Task<HttpResponseMessage> GetInstaller(Uri location, CancellationToken token)
+        async Task<HttpResponseMessage> GetWithRedirects(Uri location, HttpCompletionOption completion, CancellationToken token)
         {
             for(int redirects = 0; redirects <= 4; redirects++)
             {
-                var response = await client.GetAsync(location, HttpCompletionOption.ResponseHeadersRead, token).ConfigureAwait(false);
+                var response = await client.GetAsync(location, completion, token).ConfigureAwait(false);
                 if(response.IsSuccessStatusCode) return response;
                 using(response)
                 {
                     if((int)response.StatusCode < 300 || (int)response.StatusCode >= 400)
                         response.EnsureSuccessStatusCode();
                     var next = response.Headers.Location;
-                    if(next == null) throw new IOException("安装包下载地址缺失。");
+                    if(next == null) throw new IOException("更新跳转地址缺失。");
                     location = new Uri(location, next);
                     if(location.Scheme != Uri.UriSchemeHttps || !location.IsDefaultPort || (
                         location.Host != "github.com" && location.Host != "release-assets.githubusercontent.com" &&
                         location.Host != "objects.githubusercontent.com" && location.Host != "gitee.com" &&
+                        location.Host != "foruda.gitee.com" &&
                         !location.Host.EndsWith(".giteeusercontent.com", StringComparison.Ordinal) && location.Host != "giteeusercontent.com"))
-                        throw new IOException("安装包下载地址无效。");
+                        throw new IOException("更新跳转地址无效。");
                 }
             }
-            throw new IOException("安装包下载跳转太多。");
+            throw new IOException("更新跳转次数过多。");
         }
     }
 }
