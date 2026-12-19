@@ -22,15 +22,25 @@ namespace ProgressDesk
         public bool has_installer;
         internal long InstallerSize;
         internal string InstallerDigest;
+        internal bool PreferMirror;
     }
 
     class UpdateChecker
     {
         const string Repository = "MYFSillyBa/project-progress-tool";
         const string LatestRelease = "https://api.github.com/repos/" + Repository + "/releases/latest";
+        const string MirrorRepository = "https://gitee.com/myfsillyb/project-progress-tool";
+        const string MirrorManifest = MirrorRepository + "/raw/main/updates/latest.json";
         const string InstallerAsset = "ProgressDesk-Setup.exe";
         readonly HttpClient client;
         readonly Version installed;
+
+        class MirrorRelease
+        {
+            public string tag { get; set; }
+            public long size { get; set; }
+            public string sha256 { get; set; }
+        }
 
         class GitHubRelease
         {
@@ -60,6 +70,8 @@ namespace ProgressDesk
 
         public async Task<ReleaseUpdate> CheckAsync()
         {
+            var mirror = await CheckMirrorAsync().ConfigureAwait(false);
+            if(mirror != null) return mirror;
             using(var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(8)))
             using(var request = new HttpRequestMessage(HttpMethod.Get, LatestRelease))
             {
@@ -72,12 +84,10 @@ namespace ProgressDesk
                     var release = new JavaScriptSerializer().Deserialize<GitHubRelease>(body);
                     if(release == null || release.draft || release.prerelease) return null;
                     string tag = release.tag_name ?? "";
-                    Version version;
-                    if(!Regex.IsMatch(tag, @"\A[vV]?[0-9]+\.[0-9]+\.[0-9]+\z") ||
-                        !Version.TryParse(tag.TrimStart('v','V'), out version) || version <= installed)
-                        return null;
+                    Version version = NewerVersion(tag);
+                    if(version == null) return null;
                     var installer = (release.assets ?? new GitHubAsset[0]).FirstOrDefault(asset =>
-                        asset != null && asset.name == InstallerAsset && asset.state == "uploaded" && asset.size > 0);
+                        asset != null && asset.name == InstallerAsset && asset.state == "uploaded" && asset.size > 0 && ValidDigest(asset.digest));
                     return new ReleaseUpdate {
                         tag = tag, version = version.ToString(3), has_installer = installer != null,
                         InstallerSize = installer == null ? 0 : installer.size,
@@ -87,46 +97,131 @@ namespace ProgressDesk
             }
         }
 
-        public async Task<string> DownloadAsync(ReleaseUpdate release, string directory, IProgress<int> progress)
+        async Task<ReleaseUpdate> CheckMirrorAsync()
+        {
+            try
+            {
+                using(var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(3)))
+                using(var response = await client.GetAsync(MirrorManifest, timeout.Token).ConfigureAwait(false))
+                {
+                    if(!response.IsSuccessStatusCode) return null;
+                    var text = await response.Content.ReadAsStringAsync().ConfigureAwait(false);
+                    var release = new JavaScriptSerializer().Deserialize<MirrorRelease>(text);
+                    if(release == null) return null;
+                    Version version = NewerVersion(release.tag);
+                    string digest = "sha256:" + release.sha256;
+                    if(version == null || release.size <= 0 || !ValidDigest(digest)) return null;
+                    return new ReleaseUpdate { tag = release.tag, version = version.ToString(3),
+                        has_installer = true, InstallerSize = release.size, InstallerDigest = digest, PreferMirror = true };
+                }
+            }
+            catch (Exception error)
+            {
+                if(error is HttpRequestException || error is OperationCanceledException ||
+                    error is ArgumentException || error is InvalidOperationException) return null;
+                throw;
+            }
+        }
+
+        Version NewerVersion(string tag)
+        {
+            Version version;
+            return !String.IsNullOrEmpty(tag) && Regex.IsMatch(tag, @"\A[vV]?[0-9]+\.[0-9]+\.[0-9]+\z") &&
+                Version.TryParse(tag.TrimStart('v','V'), out version) && version > installed ? version : null;
+        }
+
+        static bool ValidDigest(string digest)
+        {
+            return digest != null && Regex.IsMatch(digest, @"\Asha256:[a-fA-F0-9]{64}\z");
+        }
+
+        public static bool IsVerifiedInstaller(ReleaseUpdate release, string path)
+        {
+            if(path == null || !ValidDigest(release.InstallerDigest)) return false;
+            try
+            {
+                using(var file = File.OpenRead(path))
+                using(var sha256 = SHA256.Create())
+                {
+                    if(file.Length != release.InstallerSize) return false;
+                    return MatchesDigest(release,sha256.ComputeHash(file));
+                }
+            }
+            catch(IOException) { return false; }
+            catch(UnauthorizedAccessException) { return false; }
+        }
+
+        static bool MatchesDigest(ReleaseUpdate release, byte[] hash)
+        {
+            string digest = "sha256:" + BitConverter.ToString(hash).Replace("-", "");
+            return digest.Equals(release.InstallerDigest, StringComparison.OrdinalIgnoreCase);
+        }
+
+        public async Task<string> DownloadAsync(ReleaseUpdate release, string directory, IProgress<long> progress)
         {
             directory = Path.Combine(directory, release.version);
             Directory.CreateDirectory(directory);
             string installer = Path.Combine(directory, InstallerAsset);
-            string temporary = Path.Combine(directory, Guid.NewGuid().ToString("N") + ".part");
-            var location = new Uri("https://github.com/" + Repository + "/releases/download/" + Uri.EscapeDataString(release.tag) + "/" + InstallerAsset);
+            if(await Task.Run(() => IsVerifiedInstaller(release,installer)).ConfigureAwait(false))
+            {
+                progress.Report(release.InstallerSize);
+                return installer;
+            }
 
+            string path = "/releases/download/" + Uri.EscapeDataString(release.tag) + "/" + InstallerAsset;
+            if(release.PreferMirror)
+            {
+                try
+                {
+                    await FetchInstaller(release,new Uri(MirrorRepository + path),installer,progress,TimeSpan.FromSeconds(6)).ConfigureAwait(false);
+                    return installer;
+                }
+                catch(Exception error)
+                {
+                    if(!(error is HttpRequestException) && !(error is OperationCanceledException) && !(error is IOException)) throw;
+                    progress.Report(0);
+                }
+            }
+            await FetchInstaller(release,new Uri("https://github.com/" + Repository + path),installer,progress,TimeSpan.FromSeconds(15)).ConfigureAwait(false);
+            return installer;
+        }
+
+        async Task FetchInstaller(ReleaseUpdate release, Uri location, string installer, IProgress<long> progress, TimeSpan connectTimeout)
+        {
+            string temporary = Path.Combine(Path.GetDirectoryName(installer),Guid.NewGuid().ToString("N") + ".part");
             try
             {
                 using(var timeout = new CancellationTokenSource(TimeSpan.FromMinutes(3)))
-                using(var response = await GetInstaller(location, timeout.Token).ConfigureAwait(false))
-                using(var source = await response.Content.ReadAsStreamAsync().ConfigureAwait(false))
-                using(var target = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None, 81920, true))
-                using(var sha256 = SHA256.Create())
+                using(var connect = CancellationTokenSource.CreateLinkedTokenSource(timeout.Token))
                 {
-                    var buffer = new byte[81920];
-                    long downloaded = 0;
-                    int percent = 0;
-                    while(downloaded < release.InstallerSize)
+                    connect.CancelAfter(connectTimeout);
+                    using(var response = await GetInstaller(location, connect.Token).ConfigureAwait(false))
+                    using(var source = await response.Content.ReadAsStreamAsync().ConfigureAwait(false))
+                    using(var target = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None, 81920, true))
+                    using(var sha256 = SHA256.Create())
                     {
-                        int length = await source.ReadAsync(buffer, 0, (int)Math.Min(buffer.Length, release.InstallerSize - downloaded), timeout.Token).ConfigureAwait(false);
-                        if(length == 0) throw new IOException("安装包下载不完整。");
-                        sha256.TransformBlock(buffer, 0, length, buffer, 0);
-                        await target.WriteAsync(buffer, 0, length, timeout.Token).ConfigureAwait(false);
-                        downloaded += length;
-                        int next = (int)(downloaded * 100.0 / release.InstallerSize);
-                        if(next != percent) { percent = next; progress.Report(percent); }
+                        var buffer = new byte[81920];
+                        long downloaded = 0;
+                        int percent = 0;
+                        while(downloaded < release.InstallerSize)
+                        {
+                            int length = await source.ReadAsync(buffer, 0, (int)Math.Min(buffer.Length, release.InstallerSize - downloaded), timeout.Token).ConfigureAwait(false);
+                            if(length == 0) throw new IOException("安装包下载不完整。");
+                            sha256.TransformBlock(buffer, 0, length, buffer, 0);
+                            await target.WriteAsync(buffer, 0, length, timeout.Token).ConfigureAwait(false);
+                            downloaded += length;
+                            int next = (int)(downloaded * 100.0 / release.InstallerSize);
+                            if(next != percent) { percent = next; progress.Report(downloaded); }
+                        }
+                        if(await source.ReadAsync(buffer, 0, 1, timeout.Token).ConfigureAwait(false) != 0)
+                            throw new IOException("安装包大小与发布记录不符。");
+                        sha256.TransformFinalBlock(buffer, 0, 0);
+                        if(!MatchesDigest(release,sha256.Hash)) throw new IOException("安装包校验失败。");
                     }
-                    if(await source.ReadAsync(buffer, 0, 1, timeout.Token).ConfigureAwait(false) != 0)
-                        throw new IOException("安装包大小与发布记录不符。");
-                    sha256.TransformFinalBlock(buffer, 0, 0);
-                    string digest = "sha256:" + BitConverter.ToString(sha256.Hash).Replace("-", "");
-                    if(!String.IsNullOrEmpty(release.InstallerDigest) && !digest.Equals(release.InstallerDigest, StringComparison.OrdinalIgnoreCase))
-                        throw new IOException("安装包校验失败。");
                 }
                 MarkAsDownloaded(temporary);
                 if(File.Exists(installer)) File.Replace(temporary, installer, null);
                 else File.Move(temporary, installer);
-                return installer;
             }
             finally
             {
@@ -167,7 +262,8 @@ namespace ProgressDesk
                     location = new Uri(location, next);
                     if(location.Scheme != Uri.UriSchemeHttps || !location.IsDefaultPort || (
                         location.Host != "github.com" && location.Host != "release-assets.githubusercontent.com" &&
-                        location.Host != "objects.githubusercontent.com"))
+                        location.Host != "objects.githubusercontent.com" && location.Host != "gitee.com" &&
+                        !location.Host.EndsWith(".giteeusercontent.com", StringComparison.Ordinal) && location.Host != "giteeusercontent.com"))
                         throw new IOException("安装包下载地址无效。");
                 }
             }

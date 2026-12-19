@@ -38,7 +38,8 @@ namespace ProgressDesk
         readonly UpdateChecker updateChecker = new UpdateChecker(AppVersion);
         Task<ReleaseUpdate> updateCheck;
         ReleaseUpdate availableRelease;
-        string downloadedInstaller, downloadedTag;
+        string downloadedInstaller;
+        ReleaseUpdate downloadedRelease;
         DesktopSettings settings = new DesktopSettings();
         string lastHash;
         bool ready, closing;
@@ -162,7 +163,9 @@ namespace ProgressDesk
                     else if(!inspect)
                     {
                         updateTimer.Start();
-                        await CheckAutomatically();
+                        if(Environment.GetCommandLineArgs().Contains("--skip-update-once"))
+                            Send(new { type = "update-failed" });
+                        else await CheckAutomatically();
                     }
                     return;
                 }
@@ -186,14 +189,14 @@ namespace ProgressDesk
                         throw new InvalidOperationException("当前版本没有可下载的安装包，请重新检查更新。");
                     try
                     {
-                        if(downloadedTag != release.tag || !File.Exists(downloadedInstaller))
+                        if(downloadedRelease == null || downloadedRelease.tag != release.tag || !File.Exists(downloadedInstaller))
                         {
                             string directory = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"ProgressDesk","Updates");
-                            var progress = new Progress<int>(percent => {
-                                if(!closing) Send(new { type = "update-progress", tag = release.tag, percent = percent });
+                            var progress = new Progress<long>(bytes => {
+                                if(!closing) Send(new { type = "update-progress", tag = release.tag, bytes = bytes, total = release.InstallerSize });
                             });
                             downloadedInstaller = await updateChecker.DownloadAsync(release,directory,progress);
-                            downloadedTag = release.tag;
+                            downloadedRelease = release;
                         }
                     }
                     catch(Exception ex)
@@ -203,13 +206,22 @@ namespace ProgressDesk
                     if(!closing) Send(new { type = "reply", request = request });
                     return;
                 }
-                if(op == "openInstaller")
+                if(op == "installUpdate")
                 {
-                    if(downloadedTag != Value(message,"tag") || !File.Exists(downloadedInstaller))
-                        throw new InvalidOperationException("请先下载安装包。");
-                    System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(downloadedInstaller) {
-                        UseShellExecute = true,
-                        Arguments = "/IMPORTDATA=\"" + home.TrimEnd(Path.DirectorySeparatorChar) + "\""
+                    var release = downloadedRelease;
+                    string installer = downloadedInstaller;
+                    string directory = AppDomain.CurrentDomain.BaseDirectory.TrimEnd(Path.DirectorySeparatorChar);
+                    if(release == null || release.tag != Value(message,"tag") ||
+                        !await Task.Run(() => UpdateChecker.IsVerifiedInstaller(release,installer)))
+                        throw new InvalidOperationException("安装包校验失败，请重新下载。");
+                    if(!File.Exists(Path.Combine(directory,"进度工作台.exe")))
+                        throw new InvalidOperationException("当前目录中找不到进度工作台，请使用安装包更新。");
+
+                    int pid = System.Diagnostics.Process.GetCurrentProcess().Id;
+                    System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(installer) {
+                        UseShellExecute = false,
+                        CreateNoWindow = true,
+                        Arguments = "/S /UPDATEPID=" + pid + " /WORKSPACE=\"" + home.TrimEnd(Path.DirectorySeparatorChar) + "\" /D=" + directory
                     });
                     Send(new { type = "reply", request = request });
                     return;

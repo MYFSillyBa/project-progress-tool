@@ -311,3 +311,7 @@ form input, form select, form textarea { font-weight: 400; }
 .update-versions dd { margin: 0; }
 #update-latest { font-weight: 650; }
 .update-download { display: grid; gap: 6px; margin: 0 0 14px; }
+
+.update-progress-label { display: flex; justify-content: space-between; gap: 8px; font-size: 13px; color: var(--muted); }
+.update-progress-label strong { margin-left: auto; color: var(--ink); }
+#update-progress { height: 10px; }

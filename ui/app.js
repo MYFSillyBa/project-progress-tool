@@ -22,8 +22,8 @@ let activityDays = 7, p0OpenOnly = false;
 let selectedId = null, drawerTab = 'detail', dirtyNote = false, noteTimer, external = null;
 let projectMode = 'createProject', switchingProject = false;
 let editingModule = null, removingModule = null, moduleBusy = false;
-let pendingUpdate = null, shownVersion = null, checkingUpdates = false;
-let offeredUpdate = null, downloadingUpdate = false;
+let checkingUpdates = false, downloadingUpdate = false, installingUpdate = false;
+let offeredUpdate = null, postponedTag = null, updateReady = false, installTimer;
 let mutationCount = 0, mutationTail = Promise.resolve(), requestNumber = 0, toastTimer;
 const replies = new Map(), childDrafts = new Map();
 
@@ -47,9 +47,9 @@ function receive(message) {
  } else if(message.type === 'error') {if(!state){$('#heading-copy').textContent=message.error;$('#overview-page').innerHTML=`<div class="analytics-error"><h2>任务文件暂时无法读取</h2><p>${escapeHtml(message.error)}</p><button class="primary" data-retry-load>重新读取任务</button></div>`;$('#app').setAttribute('aria-busy','false');}toast(message.error,true);}
  else if(message.type === 'update-available') queueUpdate(message.release);
  else if(message.type === 'update-progress' && downloadingUpdate && offeredUpdate?.tag === message.tag) {
-  $('#update-progress').value = message.percent;
-  $('#download-status').textContent = `正在下载安装包… ${message.percent}%`;
+  renderDownloadProgress(message.bytes,message.total);
  }
+ else if(message.type === 'update-failed') toast('自动安装未完成，已重新打开工作台。',true);
  else if(message.type === 'close-request') flush().then(() => window.chrome.webview.postMessage({op:'closeReady'})).catch(error => toast('当前输入未保存：'+error.message,true));
 }
 function applyState(next) {
@@ -63,44 +63,89 @@ function applyState(next) {
  showPendingUpdate();
 }
 function queueUpdate(release, force = false) {
- if(!release || (!force && release.version === shownVersion)) return;
- pendingUpdate = release;
+ if(!release || installingUpdate || downloadingUpdate) return;
+ if(offeredUpdate?.tag === release.tag) {
+  if(force) {
+   postponedTag = null;
+   showPendingUpdate();
+  }
+  return;
+ }
+ offeredUpdate = release;
+ updateReady = false;
+ postponedTag = null;
+ $('#update-current').textContent = state.app_version;
+ $('#update-latest').textContent = release.version;
+ downloadUpdate();
  showPendingUpdate();
 }
 function showPendingUpdate() {
- if(!state || !pendingUpdate || downloadingUpdate || $('dialog[open]')) return;
- $('#update-current').textContent = state.app_version;
- $('#update-latest').textContent = pendingUpdate.version;
- shownVersion = pendingUpdate.version;
- offeredUpdate = pendingUpdate;
- pendingUpdate = null;
- $('#update-dialog').showModal();
- downloadUpdate();
+ const dialog = $('#update-dialog');
+ if(!state || !offeredUpdate || postponedTag === offeredUpdate.tag || switchingProject) return;
+ if(!dialog.open && $('dialog[open]')) return;
+ if(!dialog.open) dialog.showModal();
+ if(updateReady && !installingUpdate && !installTimer) {
+  installTimer = setTimeout(() => {
+   installTimer = null;
+   installUpdate();
+  }, 1500);
+ }
+}
+function renderDownloadProgress(bytes, total) {
+ const percent = Math.min(100,Math.floor(bytes / total * 100));
+ $('#update-progress').value = percent;
+ $('#update-percent').textContent = percent + '%';
+ $('#update-size').textContent = (bytes/1048576).toFixed(2)+' / '+(total/1048576).toFixed(2)+' MB';
+ $('#download-status').textContent = percent === 100 ? '正在校验安装包…' : '正在下载更新…';
 }
 async function downloadUpdate() {
  if(downloadingUpdate) return;
  $('#update-progress').hidden = true;
+ $('#update-progress-label').hidden = true;
  $('#retry-download').hidden = true;
- $('#install-update').hidden = true;
  if(!offeredUpdate.has_installer) {
-  $('#download-status').textContent = '该版本暂未提供安装包。';
+  $('#download-status').textContent = '该版本暂未提供可校验的安装包。';
   return;
  }
  downloadingUpdate = true;
+ updateReady = false;
  $('#update-progress').value = 0;
  $('#update-progress').hidden = false;
+ $('#update-progress-label').hidden = false;
+ $('#update-size').textContent = '';
+ $('#update-percent').textContent = '0%';
  $('#download-status').textContent = '正在连接下载服务器…';
  try {
   await request('downloadUpdate',{tag:offeredUpdate.tag});
   $('#update-progress').value = 100;
-  $('#download-status').textContent = '安装包已下载。开始安装时将关闭工作台。';
-  $('#install-update').hidden = false;
+  $('#update-percent').textContent = '100%';
+  $('#download-status').textContent = '下载完成，即将自动安装并重启…';
+  updateReady = true;
  } catch(error) {
   $('#download-status').textContent = error.message;
   $('#retry-download').hidden = false;
  } finally {
   downloadingUpdate = false;
   showPendingUpdate();
+ }
+}
+async function installUpdate() {
+ if(installingUpdate || !updateReady || postponedTag === offeredUpdate.tag || !$('#update-dialog').open) return;
+ installingUpdate = true;
+ $('#download-status').textContent = '正在保存数据并启动更新…';
+ try {
+  await flush();
+  if(postponedTag === offeredUpdate.tag || !$('#update-dialog').open) {
+   installingUpdate = false;
+   return;
+  }
+  await request('installUpdate',{tag:offeredUpdate.tag});
+  window.chrome.webview.postMessage({op:'closeReady'});
+ } catch(error) {
+  installingUpdate = false;
+  updateReady = false;
+  $('#download-status').textContent = error.message;
+  $('#retry-download').hidden = false;
  }
 }
 async function checkForUpdates() {
@@ -161,6 +206,7 @@ async function changeProject(op,fields) {
  } finally {
   switchingProject = false;
   controls.forEach(control => control.disabled = false);
+  showPendingUpdate();
  }
 }
 function showExternal(next) {
@@ -511,14 +557,6 @@ document.addEventListener('click', async event => {
   if(button.id === 'theme-toggle' || button.hasAttribute('data-theme-toggle')) await setPreference({light:!state.settings.light});
   if(button.id === 'check-updates') await checkForUpdates();
   if(button.id === 'retry-download') await downloadUpdate();
-  if(button.id === 'install-update') {
-   button.disabled = true;
-   try {
-    await flush();
-    await request('openInstaller',{tag:offeredUpdate.tag});
-    window.chrome.webview.postMessage({op:'closeReady'});
-   } finally {button.disabled = false;}
-  }
   if(button.id === 'settings-button') {await flush();renderSettings();$('#settings-dialog').showModal();}
   if(button.id === 'new-project' || button.id === 'rename-project') {await flush();openProjectDialog(button.id === 'rename-project');}
   if(button.id === 'new-task') {
@@ -607,6 +645,11 @@ $('#new-form').addEventListener('submit', async event => {
  try {const next=await request('add',{project_id:state.project_id,hash:state.hash,...fields});applyState(next);$('#new-dialog').close();await selectPage('board');await openTask(state.doc.tasks.at(-1).id);toast('任务已创建，历史已记录');}
  catch(error) {$('#form-error').textContent=error.message;}
  finally {submit.disabled=false;}
+});
+$('#update-dialog').addEventListener('close',() => {
+ postponedTag = offeredUpdate?.tag;
+ clearTimeout(installTimer);
+ installTimer = null;
 });
 $$('dialog').forEach(dialog => {
  dialog.addEventListener('close',showPendingUpdate);

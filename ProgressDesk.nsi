@@ -2,6 +2,7 @@
 Name "进度工作台"
 RequestExecutionLevel user
 SetCompressor /SOLID lzma
+AllowSkipFiles off
 BrandingText "进度工作台"
 VIProductVersion "${PRODUCT_VERSION_FULL}"
 
@@ -22,6 +23,11 @@ VIProductVersion "${PRODUCT_VERSION_FULL}"
   !define DATA_PARENT "$LOCALAPPDATA\ProgressDesk"
 !endif
 !define DATA_DIR "${DATA_PARENT}\Data"
+
+Var UpdatePid
+Var UpdateWorkspace
+Var PortableUpdate
+Var RestartAfterUpdate
 
 !define DEFAULT_APP_DIR "$LOCALAPPDATA\Programs\ProgressDesk"
 InstallDir "${DEFAULT_APP_DIR}"
@@ -61,6 +67,18 @@ Function .onInit
     SetErrorLevel 1
     Abort
   ${EndIf}
+  IfSilent 0 normal_init
+  ${GetParameters} $0
+  ${GetOptions} "$0" "/UPDATEPID=" $UpdatePid
+  StrCmp $UpdatePid "" normal_init
+  ${GetOptions} "$0" "/WORKSPACE=" $UpdateWorkspace
+  IfFileExists "$INSTDIR\${APP_FILE}" 0 bad_update
+  IfFileExists "$UpdateWorkspace\projects\default\project_tasks.json" 0 bad_update
+  IfFileExists "$INSTDIR\ProgressDesk.installed" +2
+    StrCpy $PortableUpdate "1"
+  Call WaitForPreviousApp
+  StrCpy $RestartAfterUpdate "1"
+normal_init:
 !ifndef QA_BUILD
   ReadRegStr $0 HKCU "${UNINSTALL_KEY}" "InstallLocation"
   StrCmp $0 "" done
@@ -74,6 +92,40 @@ installed:
   StrCpy $InstalledDir "$0"
 done:
 !endif
+  Return
+bad_update:
+  SetErrorLevel 1
+  Abort
+FunctionEnd
+
+Function WaitForPreviousApp
+  ; SYNCHRONIZE 权限即可等待上一版进程退出。
+  System::Call 'kernel32::OpenProcess(i 0x00100000, i 0, i $UpdatePid)p.r0 ?e'
+  Pop $1
+  StrCmp $0 0 no_handle
+  System::Call 'kernel32::WaitForSingleObject(p r0, i 30000)i.r1'
+  System::Call 'kernel32::CloseHandle(p r0)'
+  StrCmp $1 0 done wait_failed
+no_handle:
+  ; ERROR_INVALID_PARAMETER 表示进程已退出，PID 不再有效。
+  StrCmp $1 87 done
+wait_failed:
+  SetErrorLevel 1
+  Abort
+done:
+FunctionEnd
+
+Function .onInstSuccess
+  StrCmp $RestartAfterUpdate "1" 0 done
+  Exec '"$INSTDIR\${APP_FILE}" --workspace "$UpdateWorkspace"'
+done:
+FunctionEnd
+
+Function .onInstFailed
+  StrCmp $RestartAfterUpdate "1" 0 done
+  IfFileExists "$INSTDIR\${APP_FILE}" 0 done
+  Exec '"$INSTDIR\${APP_FILE}" --workspace "$UpdateWorkspace" --skip-update-once'
+done:
 FunctionEnd
 
 !ifndef QA_BUILD
@@ -159,8 +211,10 @@ FunctionEnd
 
 Section "进度工作台"
 !ifndef QA_BUILD
-  IfSilent 0 +2
-    Call CheckInstallDirectory
+  ${If} $PortableUpdate != "1"
+    IfSilent 0 +2
+      Call CheckInstallDirectory
+  ${EndIf}
 !endif
   Call InstallWebViewRuntime
   SetOutPath "$INSTDIR"
@@ -170,6 +224,9 @@ Section "进度工作台"
   File "dist\WebView2Loader.dll"
   File "dist\WebView2-LICENSE.txt"
   File "dist\WebView2-NOTICE.txt"
+  ${If} $PortableUpdate == "1"
+    Return
+  ${EndIf}
   FileOpen $0 "$INSTDIR\ProgressDesk.installed" w
   FileClose $0
   WriteUninstaller "$INSTDIR\Uninstall.exe"
